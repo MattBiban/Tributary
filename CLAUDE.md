@@ -7,6 +7,7 @@ Windows audio mixer. C# / .NET 10, WASAPI, WebView2 interface in plain JS (no bu
 - Test: `dotnet test Tributary.slnx`
 - Installer: `powershell -NoProfile -ExecutionPolicy Bypass -File tools/build-installer.ps1` (writes `dist/Tributary-Setup.exe`, needs Inno Setup 6 and internet). Check it with `tools/installer-check.ps1`, run the same way: a good minute, installs a second copy under another name, lets it update itself and removes it.
 - Release: raise `<Version>` in `Directory.Build.props`, run all checks, build the installer, commit and push, then `gh release create vX.Y.Z dist/Tributary-Setup.exe`. Every installed Tributary offers it within a day, so the tag has to be `vX.Y.Z` and the file has to keep its name. Publish only when asked to.
+- GitHub builds and tests every push (`.github/workflows/build.yml`). A tag `vX.Y.Z` also makes a draft release there, which nobody gets before it is published. `docs/PRIVACY.md` lists every connection the app and the setup make: keep it true.
 - The Tributary in daily use is the installed one, in `%LOCALAPPDATA%\Programs\Tributary`. To update it, run the setup file. Never copy files into that folder.
 - Publish without an installer: `dotnet publish src/Tributary.App -c Release` (writes `dist/Tributary`; don't pass `-o`, it breaks on paths with an apostrophe)
 - UI in a browser: run `Tributary.exe --headless --port 47800 --token dev --data .devdata --ui src/Tributary.App/ui`, open `http://localhost:47800/?token=dev`. UI edits only need a reload.

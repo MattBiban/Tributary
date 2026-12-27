@@ -19,7 +19,7 @@
 ## Install
 
 1. Download `Tributary-Setup.exe` from the [latest release](../../releases/latest) and run it. You need 64-bit Windows 11, or Windows 10 version 2004 or later.
-2. The setup isn't code-signed, so Windows may say it "protected your PC". Choose **More info**, then **Run anyway**.
+2. The setup isn't [code-signed](#code-signing-policy) yet, so Windows may say it "protected your PC". Choose **More info**, then **Run anyway**.
 3. Open Tributary from the Start menu.
 
 The setup is about 8 MB and needs no administrator rights. It downloads only what your PC doesn't have yet, straight from Microsoft: .NET 10 (76 MB) and WebView2 (295 MB). Most Windows 11 PCs already have WebView2.
@@ -32,7 +32,7 @@ It needs internet only if something is missing. If it can't get .NET, it stops a
 
 Once a day, Tributary asks GitHub whether there is a newer version. If there is, an **Update** button appears in the top bar. Press it and choose **Update now**: Tributary downloads the new version, checks its SHA-256 and installs it. The sound stops for a few seconds, then the window comes back. Your mixes and settings stay.
 
-Nothing about you or your PC is sent. Under **Settings > Updates** you can look for a new version at once, or switch the daily look off.
+Nothing about you or your PC is sent, see [Privacy](docs/PRIVACY.md). Under **Settings > Updates** you can look for a new version at once, or switch the daily look off.
 
 Version 1.0.0 can't do this yet. If you have it, run the new setup once.
 
@@ -237,9 +237,18 @@ dotnet test Tributary.slnx
 
 - **Run it:** press F5 in VS Code. It uses a data folder of its own, so your real settings stay untouched.
 - **Make the setup file:** install [Inno Setup 6](https://jrsoftware.org/isinfo.php), then run `powershell -ExecutionPolicy Bypass -File tools/build-installer.ps1`. The first run downloads about 76 MB. The result is `dist/Tributary-Setup.exe`.
+- **On GitHub:** every change is built and tested there too, and the setup it makes is kept with each run under [Actions](../../actions).
 - **How it works:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The interface is plain JavaScript without a build step, described in [DESIGN.md](DESIGN.md). Ideas for later are in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 Bug reports and pull requests are welcome. Please say which Windows version and audio device you use, and run the tests before you send a change. [CLAUDE.md](CLAUDE.md) has the rules the code follows. The most important one: nothing on the audio thread may allocate memory or wait.
+
+## Code signing policy
+
+Releases up to 1.1.0 aren't signed. For later ones, Tributary is applying for free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- **Committer, reviewer and approver:** [MattBiban](https://github.com/MattBiban)
+- **Where later releases are built:** on GitHub, from the code in this repository. Every build is listed under [Actions](../../actions).
+- **Privacy:** [what Tributary contacts, and when](docs/PRIVACY.md)
 
 ## Licence
 
