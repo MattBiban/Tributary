@@ -32,7 +32,7 @@ The first start asks for your headphones or speakers and your microphone.
 
 <img src="docs/images/setup.png" width="540" alt="The first start: choose where you listen, choose your microphone, and install the virtual device">
 
-**Install** adds Tributary to Windows as a sound device. This is what lets apps play into the mixer and lets other apps use your mix as a microphone. Windows asks for permission once.
+**Install** adds Tributary to Windows as a sound device. This is what lets apps play into the mixer and lets other apps use your mix as a microphone. Windows asks for permission once, and this one step needs internet.
 
 > [!WARNING]
 > The device uses a third-party driver that has caused blue screens on some PCs. Save your work first, and read [about the driver](#about-the-driver). You can skip this step and add the device later under **Settings**.
