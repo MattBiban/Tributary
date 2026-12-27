@@ -1,0 +1,5 @@
+{
+  "dotnet.defaultSolution": "Tributary.slnx",
+  "files.exclude": { "**/bin": true, "**/obj": true },
+  "search.exclude": { "dist": true, ".devdata": true }
+}

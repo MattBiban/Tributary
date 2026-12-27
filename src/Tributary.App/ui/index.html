@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en" data-view="stream">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">
+<title>Tributary</title><script src="theme.js"></script><link rel="preload" href="FunnelSans.ttf" as="font" type="font/ttf" crossorigin><link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top">
+  <button id="home" title="Back to the mixer"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5c7 0 6 7 11 7M3 19c7 0 6-7 11-7M3 12h18"/></svg>Tributary</button>
+  <div id="view" class="seg" role="group" aria-label="View"></div>
+  <button id="sceneBtn" popovertarget="sceneMenu" aria-haspopup="menu"></button>
+  <button id="listening" hidden></button>
+  <output id="health" aria-live="off"></output>
+  <nav id="nav" aria-label="Pages"></nav>
+  <button id="replay" hidden>Save last 60 s</button>
+  <button id="rec"><i></i><span>Record</span></button>
+</header>
+<main id="stage"><canvas id="water" aria-hidden="true"></canvas><section id="from" class="scrolls" aria-label="Sounds"></section><section id="to" aria-label="Who hears them"></section></main>
+<section id="card" class="scrolls" tabindex="-1" hidden></section>
+<section id="page" hidden></section>
+<div id="sceneMenu" popover></div><dialog id="dlg"></dialog><div id="toast" role="status"></div>
+<div id="offline" hidden><p>Lost contact with the audio engine. Reconnecting…</p></div>
+<script src="base.js"></script><script src="core.js"></script><script src="presets.js"></script><script src="curves.js"></script><script src="mixer.js"></script><script src="streams.js"></script><script src="graphs.js"></script><script src="panel.js"></script><script src="dialogs.js"></script><script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType><UseWindowsForms>true</UseWindowsForms><AssemblyName>Tributary</AssemblyName><RootNamespace>Tributary.App</RootNamespace>
+    <ApplicationIcon>tributary.ico</ApplicationIcon><ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- Relative on purpose: the SDK's copy step fails when the full path contains an apostrophe. -->
+    <PublishDir>..\..\dist\Tributary\</PublishDir>
+  </PropertyGroup>
+  <ItemGroup><ProjectReference Include="..\Tributary.Core\Tributary.Core.csproj" /></ItemGroup>
+  <ItemGroup><Content Include="ui\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /><None Remove="tributary.ico" /><EmbeddedResource Include="tributary.ico" LogicalName="icon" /></ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4443.33" />
+  </ItemGroup>
+  <!-- WebView2 also references its WPF control, which this WinForms app never uses. -->
+  <Target Name="DropWebView2Wpf" AfterTargets="ResolvePackageAssets;ResolveReferences" BeforeTargets="ResolveAssemblyReferences"><ItemGroup><Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" /></ItemGroup></Target>
+</Project>

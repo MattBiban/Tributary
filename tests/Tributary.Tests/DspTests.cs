@@ -1,0 +1,180 @@
+using Tributary.Audio;
+using Tributary.Dsp;
+using Xunit;
+namespace Tributary.Tests;
+
+public class DspTests
+{
+    const int B = Engine.Block;
+    static (float[] l, float[] r) Run(int blocks, Func<int, float> gen, Action<float[], float[]> fx)
+    {
+        var L = new float[blocks * B]; var R = new float[blocks * B]; var l = new float[B]; var r = new float[B];
+        for (int k = 0; k < blocks; k++) { for (int i = 0; i < B; i++) l[i] = r[i] = gen(k * B + i); fx(l, r); l.CopyTo(L, k * B); r.CopyTo(R, k * B); }
+        return (L, R);
+    }
+    static Func<int, float> Sine(double f, double db) { var a = Math.Pow(10, db / 20); return i => (float)(a * Math.Sin(2 * Math.PI * f * i / Engine.Rate)); }
+    static double RmsDb(float[] x, int from) { double s = 0; for (int i = from; i < x.Length; i++) s += x[i] * (double)x[i]; return 10 * Math.Log10(s / (x.Length - from) * 2 + 1e-20); }
+
+    [Theory, InlineData(44100), InlineData(88200), InlineData(96000), InlineData(176400), InlineData(192000)]
+    public void AnotherRateKeepsTheSoundTheSame(int rate)
+    {
+        // Pieces of any length have to join up, and Need has to be exact, as it is on a device.
+        (float[] l, int used) Play(double f)
+        {
+            var c = new RateConverter(rate); var g = Sine(f, -6); var all = new List<float>(); var rnd = new Random(3); int at = 0;
+            while (all.Count < rate) { int n = rnd.Next(1, 1200), m = c.Need(n); var a = new float[m]; var b = new float[m]; for (int i = 0; i < m; i++) { a[i] = g(at + i); b[i] = -a[i]; } var l = new float[n]; var r = new float[n]; c.Run(a, b, l, r); at += m; for (int i = 0; i < n; i++) Assert.Equal(l[i], -r[i]); all.AddRange(l); }
+            return ([.. all], at);
+        }
+        foreach (double f in new[] { 50.0, 1000, 10000, 19000 })
+        {
+            var (x, used) = Play(f); Assert.InRange(used - (double)x.Length * Engine.Rate / rate, -1.01, 1.01);
+            // The best sine of this pitch, and what is left without it: mirror images, clicks and wrong pitch all end up there.
+            double s = 0, k = 0, rest = 0; int from = rate / 50, n = rate / 2; for (int i = 0; i < n; i++) { double w = 2 * Math.PI * f * i / rate; s += x[from + i] * Math.Sin(w); k += x[from + i] * Math.Cos(w); } s *= 2.0 / n; k *= 2.0 / n;
+            for (int i = 0; i < n; i++) { double w = 2 * Math.PI * f * i / rate, e = x[from + i] - s * Math.Sin(w) - k * Math.Cos(w); rest += e * e; }
+            Assert.InRange(20 * Math.Log10(Math.Sqrt(s * s + k * k)) + 6, -.05, .05); Assert.InRange(10 * Math.Log10(rest / n * 2) + 6, -200, -70);
+        }
+    }
+    [Fact]
+    public void ChangingTheRateAllocatesNothing()
+    {
+        var c = new RateConverter(44100); float[] a = new float[600], b = new float[600], l = new float[220], r = new float[220]; void Go(int n) { for (int i = 0; i < n; i++) { int m = c.Need(220); c.Run(a.AsSpan(0, m), b.AsSpan(0, m), l, r); } }
+        Go(100); long was = GC.GetAllocatedBytesForCurrentThread(); Go(2000); Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - was);
+    }
+    [Theory, InlineData(40, 12, 0, 0, 12), InlineData(40, -12, 0, 0, -12), InlineData(1200, 0, 6, 0, 6), InlineData(15000, 0, 0, -9, -9), InlineData(1200, 12, 0, 12, 0)]
+    public void ToneKnobsHitTheirGain(double f, float bass, float mid, float treble, double gain)
+    {
+        var s = new ToneState { Bass = bass, Mid = mid, Treble = treble }; var t = new Tone();
+        Assert.InRange(RmsDb(Run(400, Sine(f, -20), (l, r) => t.Process(s, l, r, B)).l, 24000) - (-20 + gain), -1.5, 1.5);
+    }
+    [Fact]
+    public void ShapingIsBitExactAtRestAndNeverClicks()
+    {
+        var s = new ToneState(); var t = new Tone(); var p = new Position(); var c = new NoCentre(); var g = Sine(500, -6); int k = 0;
+        var still = Run(20, g, (l, r) => { t.Process(s, l, r, B); p.Process(0, l, r, B); c.Process(false, l, r, B); }).l; for (int i = 0; i < still.Length; i++) Assert.Equal(g(i), still[i]);
+        // Every setting jumps from end to end and back while a tone plays. A click would be a step no 500 Hz tone makes.
+        var x = Run(1200, g, (l, r) => { bool on = k++ / 200 % 2 == 1; s.Bass = s.Mid = s.Treble = on ? -12 : 0; t.Process(s, l, r, B); p.Process(on ? 1 : k / 400 % 2 == 1 ? -1 : 0, l, r, B); c.Process(on, l, r, B); }).l; float step = 0;
+        for (int i = 1; i < x.Length; i++) step = MathF.Max(step, MathF.Abs(x[i] - x[i - 1])); Assert.InRange(step, 0, .06f);
+        var end = Run(400, g, (l, r) => { s.Bass = s.Mid = s.Treble = 0; t.Process(s, l, r, B); p.Process(0, l, r, B); c.Process(false, l, r, B); }).l; Assert.Equal(g(end.Length - 1), end[^1]);
+    }
+    [Fact]
+    public void MuteCentreRemovesVoicesAndKeepsBassAndSides()
+    {
+        double Left(double f, float right) { var c = new NoCentre(); return RmsDb(Run(400, Sine(f, -20), (l, r) => { for (int i = 0; i < B; i++) r[i] *= right; c.Process(true, l, r, B); }).l, 24000) + 20; }
+        Assert.InRange(Left(1000, 1), -200, -30); Assert.InRange(Left(300, 1), -200, -14); Assert.InRange(Left(45, 1), -1.5, .5); Assert.InRange(Left(1000, -1), -.1, .1);
+    }
+    [Fact]
+    public void RearIsDarkerSofterAndWiderThanFront()
+    {
+        (double dark, double low, double side) At(float d) { double Go(double f, float right) { var p = new Position(); return RmsDb(Run(400, Sine(f, -20), (l, r) => { for (int i = 0; i < B; i++) r[i] *= right; p.Process(d, l, r, B); }).l, 24000) + 20; } return (Go(9000, 1), Go(200, 1), Go(200, -1)); }
+        var rear = At(1); var front = At(-1); Assert.True(rear.dark < rear.low - 6, $"{rear}"); Assert.InRange(rear.low, -6, -2); Assert.True(rear.side > rear.low + 2); Assert.True(front.dark > 2 && front.side < front.low - 2, $"{front}");
+    }
+    [Theory, InlineData(1000, 6), InlineData(1000, -12), InlineData(4000, 9)]
+    public void BellBandHitsItsGain(double f, float gain)
+    {
+        var s = new EqState { On = true }; s.Bands[2] = new() { Freq = (float)f, Gain = gain, Q = 1 }; var eq = new Equalizer();
+        Assert.Equal(-20 + gain, RmsDb(Run(400, Sine(f, -20), (l, r) => eq.Process(s, l, r, B)).l, 24000), 1.0 / 10);
+    }
+    [Fact] public void FlatEqIsBitExact() { var eq = new Equalizer(); var s = new EqState { On = true }; var g = Sine(500, -6); var o = Run(20, g, (l, r) => eq.Process(s, l, r, B)).l; for (int i = 0; i < o.Length; i++) Assert.Equal(g(i), o[i]); }
+    [Fact] public void CompressorCurve() { Assert.Equal(-15, Compressor.Curve(0, -20, 4, 0), 3); Assert.Equal(0, Compressor.Curve(-30, -20, 4, 6)); }
+    [Fact]
+    public void GateClosesAndOpens()
+    {
+        var g = new Gate(); var s = new GateState { On = true, Threshold = -40, Range = -60, Hold = 0, Release = 20 };
+        Assert.True(RmsDb(Run(400, Sine(300, -55), (l, r) => g.Process(s, l, r, B)).l, 24000) < -100); Assert.Equal(-20, RmsDb(Run(400, Sine(300, -20), (l, r) => g.Process(s, l, r, B)).l, 24000), .2);
+    }
+    [Fact]
+    public void LimiterNeverOvershootsAndLeavesQuietSignalAlone()
+    {
+        var lim = new Limiter(); var rnd = new Random(1); float c = Db.Raw(-1);
+        var o = Run(2000, i => (float)(rnd.NextDouble() * 2 - 1) * (rnd.Next(50) == 0 ? 8 : .5f), (l, r) => { lim.Process(true, -1, l, r, B); Assert.True(lim.Reduction <= 0.001f); }).l;
+        Assert.All(o, v => Assert.True(MathF.Abs(v) <= c + 1e-6f));
+        var q = new Limiter(); var g = Sine(200, -10); var o2 = Run(50, g, (l, r) => q.Process(true, -1, l, r, B)).l; for (int i = Limiter.Look; i < o2.Length; i++) Assert.Equal(g(i - Limiter.Look), o2[i], 4);
+    }
+    [Fact]
+    public void LoudnessMatchesReference()
+    {
+        // EBU Tech 3341: a stereo 1 kHz sine at -23 dBFS reads -23 LUFS.
+        var m = new Loudness(); Run(4000, Sine(1000, -23), (l, r) => m.Process(l, r, B)); Assert.Equal(-23, m.Momentary, .15); Assert.Equal(-23, m.ShortTerm, .15); Assert.Equal(-23, m.Integrated, .15);
+    }
+    [Fact]
+    public void DenoiserCutsNoiseAndKeepsVoiceLevel()
+    {
+        var rnd = new Random(2); var s = new DenoiseState { On = true, Amount = .8f }; var a = new Denoiser(); Func<int, float> noise = _ => (float)(rnd.NextDouble() * 2 - 1) * .01f;
+        double before = RmsDb(Run(1600, noise, (_, _) => { }).l, 96000), after = RmsDb(Run(1600, noise, (l, r) => a.Process(s, l, r, B)).l, 96000); Assert.True(before - after > 12, $"only {before - after:F1} dB");
+        // Speech-like bursts: 250 ms on, 250 ms off, over the same noise.
+        var b = new Denoiser(); var tone = Sine(440, -12); var o = Run(1600, i => noise(i) + (i / 12000 % 2 == 0 ? tone(i) : 0), (l, r) => b.Process(s, l, r, B)).l;
+        Assert.Equal(-12, RmsDb(o[(12000 * 14 + 3000)..(12000 * 15)], 0), 1.5);
+    }
+    [Theory, InlineData(7), InlineData(-5)]
+    public void PitchShiftMovesTheFrequency(float semis)
+    {
+        var p = new PitchShifter(); var o = Run(800, Sine(300, -12), (l, r) => p.Process(semis, l, r, B)).l; int x = 0; for (int i = 48001; i < 96000; i++) if (o[i - 1] < 0 && o[i] >= 0) x++;
+        Assert.InRange(x / (300 * Math.Pow(2, semis / 12)), .95, 1.05);
+    }
+    [Fact] public void ReverbAndEchoDieAway()
+    {
+        var v = new Reverb(); var e = new Echo(); var rs = new ReverbState { Size = 1, Level = 0 }; var ds = new DelayState { Feedback = .92f, Time = 100, Level = 0 };
+        var a = Run(8000, i => i < 100 ? 1 : 0, (l, r) => v.Process(rs, l, r, B)).l; Assert.True(RmsDb(a[..48000], 0) > -60); Assert.True(RmsDb(a, a.Length - 9600) < -80);
+        var b = Run(16000, i => i < 100 ? 1 : 0, (l, r) => e.Process(ds, l, r, B)).l; Assert.True(RmsDb(b, b.Length - 9600) < -80);
+    }
+    [Theory, InlineData(300e-6), InlineData(-300e-6)]
+    public void DriftReaderFollowsAnotherClockWithoutGlitches(double ppm)
+    {
+        var f = new StereoFifo(); var rd = new DriftReader(f, 780, false); var l = new float[B]; var r = new float[B]; double due = 0; long w = 0; var c = new float[480]; var o = new List<float>(); double sum = 0; int cnt = 0;
+        for (int k = 0; k < 400 * 120; k++) // two minutes
+        {
+            due += B * (1 + ppm); while (due >= 480) { due -= 480; for (int i = 0; i < 480; i++) c[i] = (float)Math.Sin(2 * Math.PI * 1000 * w++ / 48000) * .5f; f.Write(c, c); }
+            rd.Read(l, r); if (k > 400 * 100) { o.AddRange(l); sum += rd.Ratio; cnt++; }
+        }
+        Assert.Equal(0, rd.Underruns); Assert.Equal(1 + ppm, sum / cnt, 4e-5);
+        // A click would show up as a sample-to-sample step larger than the sine can make.
+        for (int i = 1; i < o.Count; i++) Assert.True(Math.Abs(o[i] - o[i - 1]) < .5 * 2 * Math.PI * 1000 / 48000 * 1.05); Assert.Equal(-6, RmsDb([.. o], 0), .1);
+    }
+
+    /// <summary>Packets of 10 ms, read in bursts of 10 ms, on two clocks that slide past each other, with packets up to 1 ms late.</summary>
+    [Theory, InlineData(80, false), InlineData(-80, false), InlineData(300, true), InlineData(-300, true), InlineData(0, true), InlineData(20, false)]
+    public void AdaptiveReaderKeepsTheDelayShortWithoutGaps(double ppm, bool gappy)
+    {
+        var f = new StereoFifo(); var rd = new DriftReader(f, gappy ? 1080 : 780, gappy, true); var l = new float[B]; var r = new float[B]; var c = new float[480]; long w = 0; var rnd = new Random(5);
+        double tick = System.Diagnostics.Stopwatch.Frequency, arrive = .0031, pack = .01 * (1 - ppm * 1e-6), late = 0; var delay = new List<float>(); float last = 0, step = 0;
+        for (int burst = 0; burst < 100 * 600; burst++) // ten minutes
+        {
+            double t = 1 + burst * .01;
+            while (1 + arrive + late <= t) { for (int i = 0; i < 480; i++) c[i] = (float)Math.Sin(2 * Math.PI * 500 * w++ / 48000) * .5f; f.Write(c, c, (long)((1 + arrive + late) * tick)); arrive += pack; late = rnd.NextDouble() * .001; }
+            for (int b = 0; b < 4; b++) { rd.Read(l, r, (long)((t + b * 2e-5) * tick)); if (burst > 500) { foreach (var x in l) { step = Math.Max(step, Math.Abs(x - last)); last = x; } } else last = l[^1]; }
+            if (burst > 3000) delay.Add(f.Count);
+        }
+        delay.Sort(); Assert.Equal(0, rd.Underruns); Assert.True(step < .5 * 2 * Math.PI * 500 / 48000 * 1.05, $"click: {step}"); float mean = delay.Average(), top = delay[^1];
+        Assert.True(mean < 420, $"left after a burst: mean {mean}, most {top}");
+    }
+    [Theory, InlineData(16), InlineData(24), InlineData(32)]
+    public void SamplesReachADirectDeviceUnchanged(int bits)
+    {
+        var b = new byte[4]; double step = bits == 16 ? 1 / 32767.0 : 1 / 8388607.0; float[] all = [0, .5f, -.5f, 1, -1, .001f, -.001f, 1e-5f, 7, -7];
+        foreach (var v in all)
+        {
+            Pcm.Put(b, v, bits); double back = bits == 16 ? BitConverter.ToInt16(b, 0) * step : bits == 32 ? (BitConverter.ToInt32(b, 0) >> 8) * step : ((b[0] << 8 | b[1] << 16 | b[2] << 24) >> 8) * step;
+            Assert.Equal(Math.Clamp(v, -1, 1), back, step * .51);
+        }
+    }
+    /// <summary>Finding the shortest delay speeds the sound up a little. That must never be enough to hear as a bend in pitch.</summary>
+    [Fact]
+    public void AdaptiveReaderShortensTheDelayWithoutBendingThePitch()
+    {
+        var f = new StereoFifo(); var rd = new DriftReader(f, 1080, true, true); var l = new float[B]; var c = new float[480]; double tick = System.Diagnostics.Stopwatch.Frequency, top = 0;
+        for (int burst = 0; burst < 100 * 60; burst++) { double t = 1 + burst * .01; f.Write(c, c, (long)((t - .005) * tick)); for (int b = 0; b < 4; b++) { rd.Read(l, l, (long)(t * tick)); top = Math.Max(top, rd.Ratio); } }
+        Assert.InRange(top, 1.0001, 1.0011); Assert.True(rd.Target < 700, $"target {rd.Target}"); Assert.Equal(0, rd.Underruns);
+    }
+    [Fact]
+    public void AdaptiveReaderBacksOffWhenPacketsComeLate()
+    {
+        var f = new StereoFifo(); var rd = new DriftReader(f, 780, false, true); var l = new float[B]; var c = new float[480]; double tick = System.Diagnostics.Stopwatch.Frequency; var rnd = new Random(9); double arrive = .004; long early = 0;
+        for (int burst = 0; burst < 100 * 600; burst++)
+        {
+            double t = 1 + burst * .01, late = rnd.Next(400) == 0 ? .012 : 0; // now and then a packet is 12 ms late
+            while (1 + arrive + late <= t) { f.Write(c, c, (long)((1 + arrive) * tick)); arrive += .01; }
+            for (int b = 0; b < 4; b++) rd.Read(l, l, (long)(t * tick)); if (burst == 6000) early = rd.Underruns;
+        }
+        Assert.True(rd.Underruns < 30, $"{rd.Underruns} gaps, {early} in the first minute"); Assert.True(rd.Target < 2400);
+    }
+}

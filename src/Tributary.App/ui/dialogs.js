@@ -1,0 +1,87 @@
+'use strict';
+/* Choosing sources and devices, first-run setup, scenes. */
+let scene = '';
+function dialog(...kids) { const d = $('#dlg'); d.replaceChildren(...kids.flat(Infinity).filter(Boolean)); if (!d.open) d.showModal(); d.scrollTop = 0; }
+const closeDlg = () => { appsCb = null; $('#dlg').close(); };
+const OTHER_VIRTUAL = /voicemeeter|vb-audio|\bcable\b/i, foreign = d => !d.own && OTHER_VIRTUAL.test(d.name), byName = (a, b) => b.isDefault - a.isDefault || deviceName(a.name).model.localeCompare(deviceName(b.name).model);
+/** Tributary's own device in Windows: "in" is its speakers, "B1" to "B3" are its microphones. */
+const own = key => devices.find(d => d.own === key), plugged = () => status.virtual.phase === 'ready' && !!own('in');
+
+/** One searchable list. groups: [title, icon, [{ id, title, sub, on, pick }], note?] */
+function chooser(title, intro, groups) {
+  const box = h('div.list'), q = h('input', { type: 'search', placeholder: 'Find a device or app', 'aria-label': 'Find a device or app' });
+  const fill = () => { const w = q.value.trim().toLowerCase(); const out = groups().map(([t, ic, items, note, fold]) => { const hit = items.filter(x => !w || (x.title + ' ' + x.sub).toLowerCase().includes(w)); if (w && !hit.length || !items.length && !note) return null; const body = [hit.map(x => h('button.opt' + (x.on ? '.on' : ''), { onclick: x.pick }, icon(ic), h('span', {}, x.title), x.sub && h('small', {}, x.sub), x.on && icon('check'))), note && !w && h('p.dim', {}, note)]; return fold && !w ? h('details', {}, h('summary', {}, `${t} (${hit.length})`), body) : h('section', {}, h('h3', {}, t), body); }).filter(Boolean); box.replaceChildren(...(out.length ? out : [h('p.dim', {}, `Nothing matches “${q.value}”.`)])); };
+  q.oninput = fill; q.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); box.querySelector('.opt')?.click(); } if (e.key === 'ArrowDown') { e.preventDefault(); box.querySelector('.opt')?.focus(); } };
+  box.onkeydown = e => { const d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (!d) return; e.preventDefault(); const all = [...box.querySelectorAll('.opt')].filter(x => x.offsetParent); all[clamp(all.indexOf(document.activeElement) + d, 0, all.length - 1)]?.focus(); };
+  fill(); dialog(h('header', {}, h('h2', {}, title), h('button.quiet', { onclick: closeDlg, 'aria-label': 'Close' }, icon('close'))), intro && h('p.dim', {}, intro), q, box); q.focus(); return fill;
+}
+/** A fitting icon for a new input. */
+const iconFor = (kind, id) => kind === 'device' ? 0 : kind === 'soundboard' ? 5 : kind === 'player' || /spotify|music|tidal|deezer|vlc/i.test(id) ? 3 : /discord|teams|zoom|skype|slack|whatsapp|telegram/i.test(id) ? 4 : /chrome|brave|firefox|edge|opera|vivaldi/i.test(id) ? 6 : kind === 'app' ? 2 : 1;
+/** Chooses where an input gets its sound. With -1 it makes a new one, once something is chosen. */
+function sourceDialog(i) {
+  const cur = S.strips[i]?.source || {}, use = (kind, id, label) => () => {
+    if (i < 0) {
+      // Others hear a microphone and you don't, everything else starts with you.
+      const n = S.strips.length, mic = kind === 'device'; send({ c: 'batch', cmds: [{ c: 'addStrip', kind, id, label, color: iconFor(kind, id), name: mic ? 'Mic' : kind === 'loopback' ? deviceName(label).model : label || 'Input' }, ...(mic ? [{ c: 'set', path: `strips.${n}.sends.0`, value: false }, { c: 'set', path: `strips.${n}.sends.5`, value: true }] : [])] }); return closeDlg();
+    } send({ c: 'batch', cmds: [['kind', 'none'], ['id', id], ['label', label], ['kind', kind]].map(([k, v]) => ({ c: 'set', path: `strips.${i}.source.${k}`, value: v })) }); closeDlg(); };
+  const it = (kind, id, title, sub, label = title) => ({ title, sub, on: cur.kind === kind && (cur.id === id || !id), pick: use(kind, id, label) }), dev = kind => d => { const n = deviceName(d.name); return it(kind, d.id, n.model, d.isDefault ? 'Windows default' : n.kind, d.name); }; let list = null;
+  // Only one input can have everything else, so choosing it here takes it from the other one.
+  const all = S.strips.findIndex((s, k) => k !== i && s.source.kind === 'rest'), rest = it('rest', '', 'Everything else', all < 0 ? 'Every app without its own input' : `Moves here from ${S.strips[all].name}`), take = rest.pick; rest.pick = () => { if (all >= 0) set(`strips.${all}.source.kind`, 'none'); take(); };
+  const ins = devices.filter(d => d.isInput && !d.own && !foreign(d)).sort(byName), outs = devices.filter(d => !d.isInput && !d.own && !foreign(d)).sort(byName), fill = chooser(i < 0 ? 'Add a sound' : `Where ${S.strips[i].name} comes from`, '', () => [
+    ['Microphones', 'mic', [it('device', 'default', 'Windows default microphone', 'Follows Windows'), ...ins.map(dev('device'))]],
+    ['Apps', 'screen', [rest, ...(list || []).map(a => it('app', a.id, a.name, a.active ? 'Playing now' : 'Open'))], !list ? 'Looking for apps…' : own('in')?.isDefault ? list.length ? null : 'Apps show up here once they play a sound.' : 'Apps also keep playing on their own device. To hear them only through the mixer, let Windows play into it under Settings.'],
+    ['Everything playing on a device', 'speaker', outs.map(dev('loopback'))],
+    ['Built in', 'pads', [it('soundboard', '', 'Soundboard', 'The pads under Sounds'), it('player', '', 'Audio player', 'Files from this PC'), it('tone', '', 'Test tone', '1 kHz'), it('noise', '', 'Pink noise', 'For checking levels'), ...(i < 0 ? [] : [it('none', '', 'Nothing', 'Leave this input empty')])]],
+    ['Other virtual devices', 'plug', devices.filter(foreign).sort(byName).map(d => dev(d.isInput ? 'device' : 'loopback')(d)), null, true]]);
+  appsCb = l => { list = l; if ($('#dlg').open) fill(); }; send({ c: 'apps' });
+}
+/** Chooses where a mix plays. With -1 it brings another mix onto the screen. */
+function outputDialog(i) {
+  if (i < 0) return addOutput();
+  const cur = S.buses[i].device, use = (id, label) => () => { send({ c: 'batch', cmds: [{ c: 'set', path: `buses.${i}.deviceLabel`, value: label }, { c: 'set', path: `buses.${i}.device`, value: id }] }); closeDlg(); }, it = (id, title, sub, label = title) => ({ title, sub, on: cur === id, pick: use(id, label) }), dev = d => { const n = deviceName(d.name); return it(d.id, n.model, d.isDefault ? 'Windows default' : n.kind, d.name); };
+  const up = status.virtual.phase === 'ready', mics = ['Microphone for other apps', 'mic', up ? ['B1', 'B2', 'B3'].filter(k => own(k)).map(k => it('mic:' + k, k === 'B1' ? 'Tributary' : `Tributary Mic ${k}`, 'Shows up as a microphone', own(k).name)) : [], !up ? 'Install Tributary’s devices under Settings, and other apps can use this mix as their microphone.' : i > 5 && !own(tags[i]) ? `For a microphone of its own, switch on the extra ones under Settings.` : 'Pick the same name as the microphone in Discord, OBS or your game.'];
+  const real = ['Headphones and speakers', 'head', devices.filter(d => !d.isInput && !d.own && !foreign(d)).sort(byName).map(dev)], rest = ['Other virtual devices', 'plug', devices.filter(d => !d.isInput && foreign(d)).sort(byName).map(dev), null, true];
+  chooser(`Where ${mixName(i)} goes`, '', () => [...(i > 4 ? [mics, real] : [real]), ...(i > 4 ? [] : [mics]), rest, ['No device', 'close', [it('', 'No device', 'Switch this mix off')]]]);
+}
+let picked = {};
+/** First run. Stays open while the driver installs, then rebuilds itself with the answers kept. */
+function setup(again) {
+  if (!S || $('#dlg').open && again !== true) return; if (again !== true) picked = {}; const c = status.virtual, up = plugged(), l = i => devices.filter(d => d.isInput === i && !d.own).sort(byName), outs = l(false), ins = l(true), known = (list, id, last) => (list.find(d => d.id === id) || list.find(d => d.isDefault && !foreign(d)) || list.find(d => d.id === last))?.id || '', O = (list, none) => [['', none], ...list.map(d => [d.id, d.name + (d.isDefault ? ', Windows default' : '')])];
+  const a = select(O(outs, 'Choose a device'), picked.a ?? known(outs, S.buses[0].device, S.settings.lastOutput), v => picked.a = v, 'Where you listen'), m = select(O(ins, 'No microphone'), picked.m ?? known(ins, S.strips[0]?.source.id, S.settings.lastInput), v => picked.m = v, 'Microphone'); picked.all ??= true;
+  $('#dlg').dataset.setup = 1; dialog(h('h2', {}, 'Set up your mixer'), h('div.field', {}, h('label', {}, 'Where do you listen?'), a), h('div.field', {}, h('label', {}, 'Your microphone'), m),
+    up ? [check('Play every app through the mixer', { get: () => picked.all, set: v => picked.all = v, deps: [] }, 'Windows then plays into Tributary, and the sound arrives in the input Everything else. When Tributary is closed, Windows goes back to your own device by itself.'), h('p', {}, 'For calls and streams, choose “Microphone (Tributary)” in Discord, OBS or your game.')]
+      : h('div.field', {}, h('label', {}, 'Tributary in Windows'), c.phase === 'busy' ? h('p.working', { role: 'status' }, c.message || 'Working…') : [h('p', {}, 'Adds one output, so every app can play into the mixer, and one microphone, so Discord, OBS and games can hear your mix.'), c.phase === 'error' && h('p.bad', { role: 'alert' }, icon('warn'), c.message), h('div.row', {}, h('button', { onclick: () => send({ c: 'virtualInstall' }) }, c.phase === 'error' ? 'Try again' : 'Install')), h('p.dim', {}, 'Windows asks for permission once and USB devices may disconnect for a moment. The driver has caused blue screens on some PCs, so save your work first.')]),
+    h('div.acts', {}, h('button', { onclick: () => { set('settings.setupDone', true); closeDlg(); } }, 'Skip'), h('button.primary', { onclick: () => { send({ c: 'setup', listen: a.value, mic: m.value, everything: up && picked.all }); closeDlg(); } }, 'Start mixing')));
+}
+function sceneMenu() {
+  const name = h('input', { placeholder: 'Name', maxlength: 60, 'aria-label': 'Scene name', value: scene }), save = () => { const n = name.value.trim(); if (!n) return name.focus(); send({ c: 'sceneSave', name: n }); scene = n; $('#sceneMenu').hidePopover(); toast(`Saved scene ${n}`); };
+  name.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') save(); };
+  const load = (s, hint) => h('button.opt' + (s === scene ? '.on' : ''), { onclick: () => { const was = scene; scene = s; send({ c: 'sceneLoad', name: s }); $('#sceneMenu').hidePopover(); toast(s === 'Default' ? 'Back to the default mix' : `Loaded scene ${s}`, false, ['Undo', () => { scene = was; send({ c: 'sceneUndo' }); }]); } }, h('span', {}, s), hint && h('small', {}, hint), s === scene && icon('check'));
+  $('#sceneMenu').replaceChildren(h('div.scenes', {}, h('div', {}, load('Default', 'Reset, keep my devices')), scenes.map(s => h('div', {}, load(s), confirmButton('Delete', () => { if (s === scene) scene = ''; send({ c: 'sceneDelete', name: s }); $('#sceneMenu').hidePopover(); }, '.quiet')))), !scenes.length && h('p.dim', {}, 'A scene remembers every level, route and effect. Save one for calls and one for streaming, then switch with a click or a shortcut.') || '', h('div.row', {}, name, h('button.primary', { onclick: save }, 'Save')));
+}
+function addOutput() {
+  const free = (a, z) => mixes(true).filter(i => i >= a && i < z && !shown(i)), you = free(0, 5)[0], cmd = (b, v) => Object.entries(v).map(([k, value]) => ({ c: 'set', path: `buses.${b}.${k}`, value })), used = S.buses.map(b => b.device);
+  // A second place to listen starts with everything the first one plays.
+  const hear = d => { const n = deviceName(d.name); return { title: n.model, sub: n.kind, pick: () => { send({ c: 'batch', cmds: [...cmd(you, { name: n.kind || n.model, deviceLabel: d.name, device: d.id }), ...S.strips.map((s, k) => ({ c: 'set', path: `strips.${k}.sends.${you}`, value: s.sends[0] }))] }); closeDlg(); } }; };
+  const others = b => { const mic = own(tags[b]); return { title: S.buses[b].name, sub: mic ? `Shows up as ${mic.name}` : 'To record, or for a device you choose later', pick: () => { if (mic) send({ c: 'batch', cmds: cmd(b, { deviceLabel: mic.name, device: 'mic:' + tags[b] }) }); closeDlg(); card = false; openCard('buses', b); } }; };
+  chooser('Add an output', '', () => [['Another place for you to listen', 'head', you == null ? [] : devices.filter(d => !d.isInput && !d.own && !foreign(d) && !used.includes(d.id)).sort(byName).map(hear), you == null ? 'All five are in use.' : null], ['A mix for others', 'cast', free(5, 8).map(others), free(5, 8).length ? 'Drag sounds to it to choose what they hear.' : 'All three are in use.']]);
+}
+const DIRECT = 'Plays straight to the device, so nothing such as DTS changes the sound. Other apps can’t use the device by themselves meanwhile.';
+/** What to say about a mix whose sound Windows still changes on its way out, or nothing. */
+function effectsNote(i, where = '') {
+  const st = status.buses[i] || {}, b = S.buses[i]; if (!st.ok || !b?.device || b.device.startsWith('mic:')) return '';
+  if (!b.exclusive) return st.effects ? `Windows changes this sound on its way out, for example with DTS. Switch on Skip Windows’ effects${where} to hear it as it is.` : '';
+  return st.direct ? '' : st.refused === '0x8889000A' ? 'Another app is holding this device, so Windows’ effects are still on. Tributary keeps trying for a few minutes.' : 'This device can’t be played directly, so Windows’ effects stay on.';
+}
+/** Chooses what an output runs at. Only a device that is played directly can be told; otherwise this shows what Windows chose. */
+function rateBox(i) {
+  const p = `buses.${i}`, kHz = r => `${r / 1000} kHz`, slot = h('div'), hint = h('p.dim'); let last;
+  pw('status', () => {
+    const st = status.buses[i] || {}, want = get(p + '.rate'), all = st.direct ? st.rates || [] : [], now = all.includes(want) ? want : st.rate, key = [st.direct, now, all].join(); if (key === last) return; last = key;
+    slot.replaceChildren(all.length ? select(all.map(r => [r, kHz(r)]), now, v => set(p + '.rate', +v), 'Sample rate') : h('span', {}, st.rate ? `${kHz(st.rate)}, set by Windows` : 'No sound device yet'));
+    hint.textContent = !st.rate ? '' : all.length ? 'The mixer works at 48 kHz, like most games. Change this only if the device sounds better with it.' : 'Switch on Skip Windows’ effects to choose it here.';
+  });
+  return h('div.field.rate', {}, h('label', {}, 'Sample rate'), slot, hint);
+}
+/** The controls of an output. How a sound device is played comes first, and the rest shares the last column. */
+const outputBox = (i, rest) => { const d = get(`buses.${i}.device`); return d && !d.startsWith('mic:') ? [check('Skip Windows’ effects', `buses.${i}.exclusive`, DIRECT), rateBox(i), h('div', {}, rest)] : rest; };

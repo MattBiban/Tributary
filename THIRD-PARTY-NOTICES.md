@@ -1,0 +1,22 @@
+# Third-party software
+
+Tributary itself is under the MIT License, see `LICENSE`. It uses the work of others, each under its own licence.
+
+| What | Used for | Licence | How it reaches you |
+|---|---|---|---|
+| [NAudio](https://github.com/naudio/NAudio) 2.2.1 | Windows audio and MIDI | MIT, below | In the app |
+| [.NET 10](https://github.com/dotnet/runtime) | Runs the app | MIT, in `licenses` of the installed app | In the setup file |
+| [Microsoft Edge WebView2 SDK](https://www.nuget.org/packages/Microsoft.Web.WebView2) | The window | BSD-style, in `licenses` of the installed app | In the app |
+| Microsoft Edge WebView2 Runtime | Draws the interface | Microsoft's own terms | In the setup file, installed only where it is missing |
+| [Funnel Sans](https://github.com/Dicotype/Funnel) | Lettering in Stream view | SIL Open Font License 1.1, in `src/Tributary.App/ui/FunnelSans-OFL.txt` | In the app |
+| [usbip-win2](https://github.com/vadimgrn/usbip-win2) 0.9.8.1 | Driver behind Speakers (Tributary) and Microphone (Tributary) | BSD 2-Clause | Not included. Downloaded from its own release page if you choose to install the device |
+
+## NAudio
+
+Copyright 2020 Mark Heath
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

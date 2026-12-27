@@ -1,0 +1,13 @@
+'use strict';
+/* Voice presets, and the sums behind the equaliser and compressor. Shared by both views. */
+const bandSet = (n, type, freq, gain, q) => ({ [`eq.bands.${n}.on`]: true, [`eq.bands.${n}.type`]: type, [`eq.bands.${n}.freq`]: freq, [`eq.bands.${n}.gain`]: gain, [`eq.bands.${n}.q`]: q });
+const flat = { 'denoise.on': false, 'gate.on': false, 'comp.on': false, 'deess.on': false, 'limit.on': false, 'eq.on': false, 'hpf.on': false, 'hpf.freq': 80, pitch: 0, drive: 0, ...bandSet(0, 'lowShelf', 90, 0, .7), ...bandSet(1, 'bell', 250, 0, 1), ...bandSet(2, 'bell', 800, 0, 1), ...bandSet(3, 'bell', 2500, 0, 1), ...bandSet(4, 'bell', 6000, 0, 1), ...bandSet(5, 'highShelf', 11000, 0, .7) };
+const voice = { ...flat, 'hpf.on': true, 'eq.on': true, 'comp.on': true, 'comp.threshold': -22, 'comp.ratio': 3, 'comp.attack': 8, 'comp.release': 140, 'comp.makeup': 4 };
+const PRESETS = { 'Clean voice': { ...voice, ...bandSet(1, 'bell', 280, -2.5, 1.1), ...bandSet(3, 'bell', 3200, 2, .9) }, 'Podcast': { ...voice, ...bandSet(0, 'lowShelf', 130, 3, .7), ...bandSet(1, 'bell', 350, -3, 1.1), ...bandSet(3, 'bell', 3500, 3, .8), ...bandSet(5, 'highShelf', 10000, 2.5, .7), 'comp.threshold': -26, 'comp.ratio': 4, 'comp.makeup': 6, 'deess.on': true, drive: .12 }, 'Noisy room': { ...voice, 'hpf.freq': 110, 'denoise.on': true, 'denoise.amount': .8, 'gate.on': true, 'gate.threshold': -48, 'gate.range': -30, ...bandSet(3, 'bell', 3000, 2, .9) }, 'Telephone': { ...voice, drive: .5, ...bandSet(0, 'highPass', 400, 0, .8), ...bandSet(3, 'bell', 1600, 6, .8), ...bandSet(5, 'lowPass', 3200, 0, .8) }, 'Reset processing': { ...flat, 'tone.bass': 0, 'tone.mid': 0, 'tone.treble': 0 } };
+const TYPES = [['bell', 'Bell'], ['lowShelf', 'Low shelf'], ['highShelf', 'High shelf'], ['lowPass', 'Low pass'], ['highPass', 'High pass'], ['notch', 'Notch']];
+const semis = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1) + ' st', ratio = v => v.toFixed(1) + ' : 1', dbShort = v => db(v).replace('.0', '');
+const compCurve = (c, d) => { const o = d - c.threshold, k = 1 / c.ratio - 1, gr = c.knee > 0 && Math.abs(o) * 2 <= c.knee ? k * (o + c.knee / 2) ** 2 / (2 * c.knee) : o > 0 ? k * o : 0; return d + 20 * Math.log10(1 - c.mix + c.mix * 10 ** ((gr + c.makeup) / 20)); };
+/** The user's own presets, from their settings folder, come before the ones everybody has. */
+function voicePresets(p, name) {
+  const all = { ...ownPresets, ...PRESETS }, pre = select([['', 'Voice presets'], ...Object.keys(all).map(k => [k, k])], '', v => { if (v) { send({ c: 'batch', cmds: Object.entries(all[v]).map(([k, x]) => ({ c: 'set', path: `${p}.${k}`, value: x })) }); pre.value = ''; toast(`${v} applied to ${name}`); } }, 'Voice presets'); return pre;
+}

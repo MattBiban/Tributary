@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en" data-view="scene">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">
+<title>Tributary</title><script src="theme.js"></script><link rel="stylesheet" href="scene/style.css">
+</head>
+<body>
+<header id="top">
+  <strong class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5c7 0 6 7 11 7M3 19c7 0 6-7 11-7M3 12h18"/></svg>Tributary</strong>
+  <div id="view" class="seg" role="group" aria-label="View"></div>
+  <button id="sceneBtn" popovertarget="sceneMenu" aria-haspopup="menu"></button>
+  <div id="views"></div>
+  <button id="knobs"></button>
+  <button id="listening" hidden></button>
+  <output id="health" aria-live="off"></output>
+  <button id="replay">Save last 60 s</button>
+  <button id="rec"><i></i><span>Record</span></button>
+</header>
+<main>
+  <section id="inputs" aria-label="Inputs"><div id="strips"></div></section>
+  <section id="outputs" aria-label="Mixes"></section>
+</main>
+<section id="panel" aria-label="Details"><div id="pull" title="Drag to resize the details. Double-click for the standard height"></div><div id="tabbar"><div id="tabs" role="tablist"></div><div id="tools"></div><button id="raise" aria-controls="body"></button></div><div id="body" role="tabpanel"></div></section>
+<div id="sceneMenu" popover></div><dialog id="dlg"></dialog><div id="toast" role="status"></div>
+<div id="offline" hidden><p>Lost contact with the audio engine. Reconnecting…</p></div>
+<script src="base.js"></script><script src="scene/core.js"></script><script src="presets.js"></script><script src="curves.js"></script><script src="scene/mixer.js"></script><script src="scene/graphs.js"></script><script src="scene/panel.js"></script><script src="dialogs.js"></script><script src="scene/app.js"></script>
+</body>
+</html>

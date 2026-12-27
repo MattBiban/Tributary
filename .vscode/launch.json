@@ -1,0 +1,7 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    { "name": "Tributary", "type": "coreclr", "request": "launch", "preLaunchTask": "build", "program": "${workspaceFolder}/src/Tributary.App/bin/Debug/net10.0-windows/Tributary.exe", "args": ["--data", "${workspaceFolder}/.devdata", "--ui", "${workspaceFolder}/src/Tributary.App/ui"], "cwd": "${workspaceFolder}" },
+    { "name": "Tributary (engine + browser UI)", "type": "coreclr", "request": "launch", "preLaunchTask": "build", "program": "${workspaceFolder}/src/Tributary.App/bin/Debug/net10.0-windows/Tributary.exe", "args": ["--headless", "--port", "47800", "--token", "dev", "--data", "${workspaceFolder}/.devdata", "--ui", "${workspaceFolder}/src/Tributary.App/ui"], "cwd": "${workspaceFolder}" }
+  ]
+}
