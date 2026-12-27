@@ -2,4 +2,6 @@
 <TargetFramework>net10.0-windows</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings>
 <LangVersion>latest</LangVersion><AllowUnsafeBlocks>true</AllowUnsafeBlocks><Version>1.0.0</Version><Optimize>true</Optimize>
 <TieredPGO>true</TieredPGO><ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
-</PropertyGroup></Project>
+</PropertyGroup>
+<!-- A release shouldn't carry the folder, and with it the user name, of whoever built it. Debug builds keep it, so breakpoints work. -->
+<PropertyGroup Condition="'$(Configuration)' == 'Release'"><PathMap>$(MSBuildThisFileDirectory)=/tributary/</PathMap></PropertyGroup></Project>

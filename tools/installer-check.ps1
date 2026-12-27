@@ -30,6 +30,7 @@ try {
   Confirm-That 'installs, even if WebView2 cannot be added' ((Start-Setup) -eq 0 -and (Get-Calls) -eq '/silent /install')
   Confirm-That 'both views are there' ((Test-Path -LiteralPath "$app\ui\index.html") -and (Test-Path -LiteralPath "$app\ui\scene\index.html"))
   Confirm-That 'brings every licence' (@('tributary', 'third-party', 'dotnet', 'dotnet-third-party', 'dotnet-desktop', 'webview2', 'webview2-third-party' | Where-Object { -not (Test-Path -LiteralPath "$app\licenses\$_.txt") }).Count -eq 0)
+  Confirm-That 'does not say where it was built' (-not (Get-ChildItem -LiteralPath $app -Filter 'Tributary*.dll' | Where-Object { [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($_.FullName)).Contains($root) }))
   Confirm-That 'Start menu entry' (Test-Path -LiteralPath $link)
   Confirm-That 'listed in Windows, with its version' ((Get-ItemProperty $entry).DisplayVersion -match '^\d+\.\d+\.\d+$')
   Confirm-That 'starts with Windows from the new place' ((Get-ItemProperty $run).'Tributary Test' -eq "`"$exe`" --minimized")
