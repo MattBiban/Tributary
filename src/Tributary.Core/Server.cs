@@ -29,7 +29,7 @@ public sealed class Server : IDisposable
 
     async Task Accept()
     {
-        while (_http.IsListening) { HttpListenerContext x; try { x = await _http.GetContextAsync(); } catch { return; } _ = Task.Run(() => Handle(x)); }
+        while (_http.IsListening) { HttpListenerContext x; try { x = await _http.GetContextAsync(); } catch (HttpListenerException) when (_http.IsListening) { /* One caller hung up too early. */ await Task.Delay(20); continue; } catch { return; } _ = Task.Run(() => Handle(x)); }
     }
     async Task Handle(HttpListenerContext x)
     {
@@ -80,7 +80,7 @@ public sealed class Server : IDisposable
     async Task Telemetry()
     {
         using var t = new PeriodicTimer(TimeSpan.FromMilliseconds(33));
-        try { while (await t.WaitForNextTickAsync(_cts.Token)) { if (_peers.IsEmpty) continue; var s = _c.TelemetryJson(true); foreach (var p in _peers.Keys) if (p.Pending < 4) p.Send(s); } } catch (OperationCanceledException) { }
+        try { while (await t.WaitForNextTickAsync(_cts.Token)) { if (_peers.IsEmpty) continue; string s; try { s = _c.TelemetryJson(true); } catch (Exception e) when (e is ArgumentException or InvalidOperationException) { /* A number that can't be written costs one picture, not all that follow. */ continue; } foreach (var p in _peers.Keys) if (p.Pending < 4) p.Send(s); } } catch (OperationCanceledException) { }
     }
     public void Dispose() { _c.Broadcast -= OnBroadcast; _cts.Cancel(); try { _http.Close(); } catch { } }
 }

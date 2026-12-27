@@ -9,8 +9,8 @@
 - **A fader for every app.** Turn the music down without touching the game.
 - **Separate mixes.** Your friends hear your voice, your stream hears your voice and the game, and you hear everything.
 - **One virtual device, no cables.** Pick *Microphone (Tributary)* in Discord, OBS or a game, and it carries the mix you made for it.
-- **A studio on your microphone.** Noise removal that knows a voice from a keyboard, plus gate, equaliser, compressor and de-esser, with presets to start from.
-- **Short delay.** About 20 ms from microphone to headphones, measured on one PC. [Noise removal](#6-make-your-voice-sound-good) adds 11 to 70 ms, depending on the kind you choose.
+- **A studio on your microphone.** One switch, **Enhance voice**, takes out noise and room echo and evens out tone and level. Or do it yourself with noise removal, gate, equaliser, compressor and de-esser.
+- **Short delay.** About 20 ms from microphone to headphones, measured on one PC. [Noise removal](#6-make-your-voice-sound-good) and Enhance voice add 11 to 70 ms, depending on the kind you choose.
 
 **Pink is what you hear. Orange is what others hear.** That holds everywhere in the app.
 
@@ -30,9 +30,9 @@ It needs internet only if something is missing. If it can't get .NET, it stops a
 
 ### Updates
 
-Once a day, Tributary asks GitHub whether there is a newer version. If there is, an **Update** button appears in the top bar. Press it and choose **Update now**: Tributary downloads the new version, checks its SHA-256 and installs it. The sound stops for a few seconds, then the window comes back. Your mixes and settings stay.
+After every start and then once a day, Tributary asks GitHub whether there is a newer version. If there is, an **Update** button appears in the top bar. Press it and choose **Update now**: Tributary downloads the new version, checks its SHA-256 and installs it. The sound stops for a few seconds, then the window comes back. Your mixes and settings stay.
 
-Nothing about you or your PC is sent, see [Privacy](docs/PRIVACY.md). Under **Settings > Updates** you can look for a new version at once, or switch the daily look off.
+Nothing about you or your PC is sent, see [Privacy](docs/PRIVACY.md). Under **Settings > Updates** you can look for a new version at once, or keep Tributary from looking by itself.
 
 Version 1.0.0 can't do this yet. If you have it, run the new setup once.
 
@@ -94,9 +94,13 @@ In Discord, OBS or your game, choose **Microphone (Tributary)** as the microphon
 
 ### 6. Make your voice sound good
 
-Select your microphone and choose one of the **Voice presets**: *Clean voice*, *Podcast*, *Noisy room* or *Telephone*. Then change what you like. Drag the dots on the equaliser, and watch your voice behind them.
+The quick way: select your microphone and switch on **Enhance voice**. It takes out noise and room echo, brings the tone of a dull, boomy or thin microphone closer to a good one, keeps your voice equally loud and softens sharp S sounds. It takes a few seconds of talking to get to know your voice. Everything happens on your own PC.
 
-![The details of a microphone: the list of effects, noise removal set to Best with a live spectrum, and where the sound goes](docs/images/voice.png)
+In our test with 24 recordings from echoey rooms and uneven microphones, the quality score (DNSMOS overall, 1 to 5) rose from 2.10 to 3.27. Their loudness was up to 23 dB apart before and about 3 dB after. It can't bring back what a microphone never picked up, so a very dull one stays a little dull.
+
+Or shape it yourself: choose one of the **Voice presets**: *Clean voice*, *Podcast*, *Noisy room* or *Telephone*. Then change what you like. Drag the dots on the equaliser, and watch your voice behind them.
+
+![The details of a microphone: the list of effects, Enhance voice switched on with a live spectrum, and where the sound goes](docs/images/voice.png)
 
 **Noise removal** comes in three kinds:
 
@@ -146,6 +150,8 @@ Switch at the top left or press **V**. Both show the same mix.
 
 **Mixes:** 8, each to any output or virtual microphone, with a separate send level for every input.
 
+**On microphones:** Enhance voice, one switch for a clean and even voice.
+
 **On every input:** noise removal, low cut, gate, 6-band equaliser, de-esser, compressor, limiter, warmth, pitch, pan and width, reverb, echo, and ducking, which turns the music down while someone talks.
 
 **On every mix:** equaliser, compressor, limiter, delay to match a video, loudness in LUFS, and **Skip Windows' effects** with a choice of sample rate.
@@ -182,7 +188,7 @@ Set shortcuts that work in other apps under **Shortcuts and MIDI**.
 |---|---|
 | **Thin or harsh sound** | Many PCs have effects such as DTS or Dolby in the audio driver, and they change everything after the mixer. Switch on **Skip Windows' effects** for that output. Other apps then can't play to that device directly, but they still play through Tributary. |
 | **Crackling** | Switch on **Extra buffer** in Settings. It adds about 20 ms of delay. |
-| **You hear yourself late** | *Best* noise removal holds the microphone back by about 70 ms. Choose *Quick* or *Light*. |
+| **You hear yourself late** | *Best* noise removal and **Enhance voice** hold the microphone back by about 70 ms. Choose *Quick* under **Noise removal** for about 30 ms, or switch Enhance voice off and choose *Light* for 11 ms. |
 | **You hear an app twice, or its fader does nothing** | The app plays straight to your speakers. Set its output to *Speakers (Tributary)*. Some apps only move after a restart. |
 | **An app doesn't show up** | It appears once it plays a sound. Apps that take a device for themselves (exclusive mode) can't be captured. |
 | **Others can't hear you** | Check that the microphone goes to **B1**, and that the other app uses *Microphone (Tributary)*. |
@@ -244,7 +250,7 @@ Bug reports and pull requests are welcome. Please say which Windows version and 
 
 ## Code signing policy
 
-Releases up to 1.1.0 aren't signed. For later ones, Tributary is applying for free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+Releases up to 1.2.0 aren't signed. For later ones, Tributary is applying for free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
 - **Committer, reviewer and approver:** [MattBiban](https://github.com/MattBiban)
 - **Where later releases are built:** on GitHub, from the code in this repository. Every build is listed under [Actions](../../actions).

@@ -19,7 +19,7 @@ const ICONS = {
 const CHANNEL_ICONS = ['mic', 'screen', 'game', 'music', 'chat', 'pads', 'web', 'plug'];
 function icon(name) { const n = 'http://www.w3.org/2000/svg', s = document.createElementNS(n, 'svg'), p = document.createElementNS(n, 'path'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); s.setAttribute('class', 'i'); p.setAttribute('d', ICONS[name]); s.append(p); return s; }
 
-let S, scenes = [], ownPresets = {}, tags = [], recFolder = '', devices = [], apps = [], learnCb = null, appsCb = null, status = { strips: [], buses: [], midi: [], virtual: { phase: 'off', message: '', ports: [] } }, M = null, ws;
+let S, scenes = [], ownPresets = {}, tags = [], recFolder = '', devices = [], apps = [], learnCb = null, appsCb = null, status = { strips: [], buses: [], midi: [], virtual: { phase: 'off', message: '', ports: [] } }, M = null, ws, scene = '', mixId = null;
 /** Several patches often arrive together, such as a new source. They need one redraw. */
 function redraw() { cancelAnimationFrame(redraw.f); redraw.f = requestAnimationFrame(render); }
 function theme() { const d = !!S.settings.dark; document.documentElement.classList.toggle('light', !d); try { localStorage.dark = d ? 1 : ''; } catch { } colours(); }
@@ -30,15 +30,17 @@ const get = p => p.split('.').reduce((o, k) => o?.[k], S);
 function set(p, v) { put(p, v); send({ c: 'set', path: p, value: v }); }
 function fire(p) { watchers.get(p)?.forEach(f => f()); }
 function watch(p, f) { if (!watchers.has(p)) watchers.set(p, new Set()); watchers.get(p).add(f); f(); }
-/** Drops watchers that belong to a part of the page that is about to be rebuilt. */
-function scope(run) { const added = []; run((p, f) => { watch(p, f); added.push([p, f]); }); return () => added.forEach(([p, f]) => watchers.get(p)?.delete(f)); }
+/** Drops watchers that belong to a part of the page that is about to be rebuilt. on.end(f) also runs f then, for a part inside that part. */
+function scope(run) { const added = [], ends = [], on = (p, f) => { watch(p, f); added.push([p, f]); }; on.end = f => ends.push(f); run(on); return () => { ends.forEach(f => f()); added.forEach(([p, f]) => watchers.get(p)?.delete(f)); }; }
+/** Rebuilds a part of the page and gives the focus back to the control with the same label. */
+function keepFocus(box, build) { const now = document.activeElement, label = box.contains(now) && now.getAttribute('aria-label'); build(); if (label && !box.contains(document.activeElement)) [...box.querySelectorAll('[aria-label]')].find(e => e.getAttribute('aria-label') === label)?.focus({ preventScroll: true }); }
 /** act: [label, function] adds a button, such as Undo. */
 function toast(t, err, act) { const e = $('#toast'); e.replaceChildren(err ? icon('warn') : icon('check'), h('span', {}, t), act ? h('button', { onclick: () => { e.className = ''; act[1](); } }, act[0]) : ''); e.className = 'show' + (err ? ' error' : ''); clearTimeout(toast.t); toast.t = setTimeout(() => e.className = '', act ? 9000 : err ? 6500 : 3500); }
 
 function connect() {
   ws = new WebSocket(`ws://${location.host}/ws?token=${encodeURIComponent(token)}`);
   ws.onopen = () => $('#offline').hidden = true;
-  ws.onclose = () => { $('#offline').hidden = false; setTimeout(connect, 1000); };
+  ws.onclose = () => { mixId = null; $('#offline').hidden = false; setTimeout(connect, 1000); };
   ws.onmessage = e => {
     const m = JSON.parse(e.data), v = m.t === 'state' ? m.state.settings.view : m.path === 'settings.view' ? m.value : VIEW;
     if (v !== VIEW && VIEWS[v]) return location.reload();
@@ -70,12 +72,17 @@ const db = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1) + ' 
 const lin = (min, max, def, fmt, step) => ({ min, max, def, fmt, step, zero: min < 0 && max > 0 ? -min / (max - min) : 0, to: v => (v - min) / (max - min), from: x => min + x * (max - min) });
 const log = (min, max, def, fmt) => ({ min, max, def, fmt, zero: 0, log: true, to: v => Math.log(v / min) / Math.log(max / min), from: x => min * (max / min) ** x });
 const fade = { min: -60, max: 12, def: 0, zero: 0, fmt: v => v <= -60 ? '−∞' : db(v), step: .5, snap: .35, to: v => ((clamp(v, -60, 12) + 60) / 72) ** 1.5, from: x => x ** (1 / 1.5) * 72 - 60 };
+/** What the state brings along besides the mix. When the whole mix was replaced, earlier steps can't be taken back any more. */
+function took(m) { scenes = m.scenes; scene = m.scene; ownPresets = m.presets; tags = m.tags; recFolder = m.recordFolder; if (m.mix !== mixId) { mixId = m.mix; forget(); } }
 const panFmt = v => Math.abs(v) < .01 ? 'Centre' : pct(Math.abs(v)) + (v < 0 ? ' L' : ' R');
+/** Front to rear. pc: typed and shown as a percentage. */
+const depthSpec = { ...lin(-1, 1, 0, v => Math.abs(v) < .01 ? 'Middle' : pct(Math.abs(v)) + (v < 0 ? ' front' : ' rear')), pc: true };
+const fileName = f => f.split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
 /* A control works on a setting path, or on { get, set, deps } when one knob stands for several settings. */
 const read = x => typeof x === 'string' ? get(x) : x.get(), write = (x, v) => typeof x === 'string' ? set(x, v) : x.set(v), follow = (x, f, on) => (typeof x === 'string' ? [x] : x.deps).forEach(d => on(d, f));
 /** Turns an element into a box to type a value in. done() puts the normal text back. */
 function typeValue(el, x, spec, done) {
-  if (el.querySelector('input')) return; const pc = spec.fmt === pct || spec.fmt === panFmt, i = h('input', { value: +(read(x) * (pc ? 100 : 1)).toFixed(2), 'aria-label': 'Value' }); let over = false;
+  if (el.querySelector('input')) return; const pc = spec.pc || spec.fmt === pct || spec.fmt === panFmt, i = h('input', { value: +(read(x) * (pc ? 100 : 1)).toFixed(2), 'aria-label': 'Value' }); let over = false;
   const end = ok => { if (over) return; over = true; const v = parseFloat(i.value.replace(',', '.').replace('−', '-')); i.remove(); if (ok && isFinite(v)) write(x, clamp(pc ? v / 100 : v, spec.min, spec.max)); done(); };
   i.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') end(true); if (e.key === 'Escape') end(false); }; i.onpointerdown = e => e.stopPropagation(); i.ondblclick = e => e.stopPropagation(); i.onblur = () => end(true); el.replaceChildren(i); i.focus(); i.select();
 }

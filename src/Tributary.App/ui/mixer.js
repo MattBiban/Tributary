@@ -30,7 +30,7 @@ const hover = (kind, i) => ({ onpointerenter: () => { hot = { kind, i }; wake();
 /* ---------- sounds ---------- */
 function sound(s, i) {
   const p = `strips.${i}`, note = h('span.note'), [bar, val] = level('strips', i, s.name, watch), solo = h('button.solo', { title: 'Hear everything again', onclick: () => set(p + '.solo', false) }, 'Solo'), port = h('span.port', { title: `Drag to whoever should hear ${s.name}` });
-  const el = h('div.src' + (s.mute ? '.off' : ''), { 'data-i': i, ...hover('strips', i) }, muteButton('strips', i, s.name, CHANNEL_ICONS[s.color], watch), nameOf('strips', i, watch), h('span.side', {}, note, val, solo), bar, port);
+  const el = h('div.src' + (s.mute ? '.off' : ''), { 'data-i': i, 'data-id': s.id, ...hover('strips', i) }, muteButton('strips', i, s.name, CHANNEL_ICONS[s.color], watch), nameOf('strips', i, watch), h('span.side', {}, note, val, solo), bar, port);
   port.onpointerdown = e => { if (!e.button) pull(i, e); }; movable(el, 'strips', i);
   const tell = () => { const st = status.strips[i] || {}, empty = get(p + '.source')?.kind === 'none', n = empty ? 'No source' : trouble(i) || st.hint || ''; note.textContent = SHORT[n] || n; note.title = n; note.classList.toggle('bad', !empty && !!trouble(i) && st.error !== 'Waiting for the app to start'); };
   for (const d of ['status', p + '.source']) watch(d, tell); watch(p + '.solo', () => { solo.hidden = !get(p + '.solo'); }); return el;
@@ -70,7 +70,7 @@ function movable(el, kind, i) {
 }
 
 /* ---------- adding, deleting, taking back ---------- */
-const undos = [];
+const undos = [], forget = () => { undos.length = 0; };
 /** Does it at once and offers the way back, in the message and with Ctrl and Z. */
 function undoable(text, back) { const u = { back }; undos.push(u); if (undos.length > 30) undos.shift(); toast(text, false, ['Undo', () => undo(u)]); }
 function undo(u = undos.at(-1)) { const k = undos.indexOf(u); if (k < 0) return; undos.splice(k, 1); u.back(); $('#toast').className = ''; }
@@ -80,7 +80,7 @@ const link = (i, b, on) => set(`strips.${i}.sends.${b}`, on);
 function cut(i, b) { const id = S.strips[i].id; link(i, b, false); undoable(`${S.strips[i].name} no longer goes to ${mixName(b)}`, () => { const k = S.strips.findIndex(s => s.id === id); if (k >= 0) link(k, b, true); }); }
 /** Takes a mix off the screen: nothing plays into it any more, and it lets go of its device. */
 function removeMix(b) {
-  const p = `buses.${b}`, was = [get(p + '.device'), get(p + '.deviceLabel')], ids = S.strips.filter(s => s.sends[b]).map(s => s.id), name = mixName(b); closeCard();
+  const p = `buses.${b}`, was = [get(p + '.device'), get(p + '.deviceLabel')], ids = S.strips.filter(s => s.sends[b]).map(s => s.id), name = mixName(b); closeCard(); if (S.settings.listen === b) listen(b);
   S.strips.forEach((s, i) => s.sends[b] && link(i, b, false)); set(p + '.device', ''); undoable(`Removed ${name}`, () => { set(p + '.deviceLabel', was[1]); set(p + '.device', was[0]); S.strips.forEach((s, i) => ids.includes(s.id) && link(i, b, true)); });
 }
 const listen = i => { set('settings.listen', S.settings.listen === i ? -1 : i); topbar(); };
@@ -106,6 +106,6 @@ function topbar() {
   const i = S.settings.listen, b = $('#listening'); b.hidden = i < 1; if (i > 0) { b.replaceChildren(icon('head'), `Hearing ${mixName(i)}`, icon('close')); b.title = 'Go back to your own mix'; b.onclick = () => listen(i); }
 }
 function render() {
-  watchers.clear(); toScope = panelScope = null; bars.length = 0; const at = $('#from').scrollTop, name = document.activeElement?.classList.contains('name') && itemOf(document.activeElement); if (sel.kind === 'strips' && sel.i >= S.strips.length) { sel = S.strips.length ? { kind: 'strips', i: S.strips.length - 1 } : { kind: 'buses', i: 0 }; card = false; }
-  document.body.classList.remove('sorting'); topbar(); renderFrom(); renderTo(); $('#from').scrollTop = at; if (name) elOf(name.kind, name.i)?.querySelector('.name').focus({ preventScroll: true }); if (page) renderPage(); else renderCard(); tap(); wake();
+  watchers.clear(); toScope = panelScope = null; bars.length = 0; const at = $('#from').scrollTop, now = document.activeElement, name = now?.classList.contains('name') && itemOf(now); if (name?.kind === 'strips') name.i = S.strips.findIndex(s => s.id === now.closest('.src').dataset.id); if (sel.kind === 'strips' && sel.i >= S.strips.length) { sel = S.strips.length ? { kind: 'strips', i: S.strips.length - 1 } : { kind: 'buses', i: 0 }; card = false; }
+  document.body.classList.remove('sorting'); topbar(); renderFrom(); renderTo(); $('#from').scrollTop = at; if (name) elOf(name.kind, name.i)?.querySelector('.name').focus({ preventScroll: true }); renderPage(); renderCard(); tap(); wake();
 }

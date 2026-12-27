@@ -29,7 +29,7 @@ static class Program
         using var one = new Instance(data, Arg(args, "--data") == null);
         if (!one.First)
         {
-            if (args.Contains("--minimized")) return 0; AllowSetForegroundWindow(-1);
+            if (args.Contains("--minimized")) return 0; if (args.Contains("--headless")) { Console.Error.WriteLine("Another Tributary uses this data folder."); return 1; } AllowSetForegroundWindow(-1);
             if (!one.Signal("show")) MessageBox.Show("Tributary is already running. Look for its icon in the system tray.", "Tributary"); return 0;
         }
         GCSettings.LatencyMode = GCLatencyMode.SustainedLowLatency; Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.High;
@@ -52,7 +52,7 @@ static class Program
 sealed class MainForm : Form
 {
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int v, int size);
-    readonly Controller _c; readonly WebView2 _web = new() { Dock = DockStyle.Fill }; readonly NotifyIcon _tray; bool _quit, _hidden;
+    readonly Controller _c; readonly WebView2 _web = new() { Dock = DockStyle.Fill }; readonly NotifyIcon _tray; bool _quit, _hidden; string _blank = "";
     public MainForm(Controller c, string url, string data, bool hidden)
     {
         _c = c; _hidden = hidden; Text = "Tributary"; Icon = new Icon(typeof(MainForm).Assembly.GetManifestResourceStream("icon")!); Paint();
@@ -81,7 +81,7 @@ sealed class MainForm : Form
                 // The sound never depends on the interface. When its process ends, it just comes back.
                 _web.CoreWebView2.ProcessFailed += (_, e) => { if (e.ProcessFailedKind is CoreWebView2ProcessFailedKind.RenderProcessExited or CoreWebView2ProcessFailedKind.RenderProcessUnresponsive) BeginInvoke(_web.CoreWebView2.Reload); }; _web.CoreWebView2.Navigate(url); Paint();
             }
-            catch (Exception e) { MessageBox.Show(this, "Tributary's window needs Microsoft Edge WebView2. Run the Tributary setup again, which adds it.\n\n" + e.Message, "Tributary"); _quit = true; Close(); }
+            catch (Exception e) { _blank = "Tributary's window needs Microsoft Edge WebView2. Run the Tributary setup again, which adds it. Until then your mix keeps playing, and Tributary stays in the system tray.\n\n" + e.Message; BeginInvoke(() => { Hide(); MessageBox.Show(_blank, "Tributary"); }); }
         };
     }
     protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Paint(); }
@@ -101,6 +101,6 @@ sealed class MainForm : Form
         if (m.Msg == 0x16) { if (m.WParam != 0) { try { _c.Virtual.Leave(3000); _c.Engine.Recorder.Stop(); _c.Save(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } } else _c.Virtual.Resume(); ShutdownBlockReasonDestroy(Handle); }
         base.WndProc(ref m);
     }
-    public void Restore() { Show(); if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal; Activate(); }
+    public void Restore() { /* Without WebView2 there is nothing to show but the reason. */ if (_blank != "") { MessageBox.Show(_blank, "Tributary"); return; } Show(); if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal; Activate(); }
     protected override void OnFormClosing(FormClosingEventArgs e) { if (!_quit && e.CloseReason == CloseReason.UserClosing && _c.State.Settings.CloseToTray) { e.Cancel = true; Hide(); return; } _tray.Visible = false; _tray.Dispose(); base.OnFormClosing(e); }
 }

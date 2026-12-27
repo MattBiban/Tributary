@@ -1,8 +1,10 @@
 'use strict';
 /* Choosing sources and devices, first-run setup, scenes. */
-let scene = '';
 function dialog(...kids) { const d = $('#dlg'); d.replaceChildren(...kids.flat(Infinity).filter(Boolean)); if (!d.open) d.showModal(); d.scrollTop = 0; }
 const closeDlg = () => { appsCb = null; $('#dlg').close(); };
+$('#dlg').addEventListener('close', () => { appsCb = null; delete $('#dlg').dataset.setup; });
+/** A press next to the box closes it. Its padding is still the box. */
+$('#dlg').addEventListener('pointerdown', e => { const r = e.currentTarget.getBoundingClientRect(); if (e.target === e.currentTarget && S.settings.setupDone && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) closeDlg(); });
 const OTHER_VIRTUAL = /voicemeeter|vb-audio|\bcable\b/i, foreign = d => !d.own && OTHER_VIRTUAL.test(d.name), byName = (a, b) => b.isDefault - a.isDefault || deviceName(a.name).model.localeCompare(deviceName(b.name).model);
 /** Tributary's own device in Windows: "in" is its speakers, "B1" to "B3" are its microphones. */
 const own = key => devices.find(d => d.own === key), plugged = () => status.virtual.phase === 'ready' && !!own('in');
@@ -17,12 +19,13 @@ function chooser(title, intro, groups) {
 }
 /** A fitting icon for a new input. */
 const iconFor = (kind, id) => kind === 'device' ? 0 : kind === 'soundboard' ? 5 : kind === 'player' || /spotify|music|tidal|deezer|vlc/i.test(id) ? 3 : /discord|teams|zoom|skype|slack|whatsapp|telegram/i.test(id) ? 4 : /chrome|brave|firefox|edge|opera|vivaldi/i.test(id) ? 6 : kind === 'app' ? 2 : 1;
+/** Others hear a microphone and you don't, everything else starts with you. */
+const asMic = add => { const p = `strips.${S.strips.length}.sends.`; return { c: 'batch', cmds: [add, { c: 'set', path: p + 0, value: false }, { c: 'set', path: p + 5, value: true }] }; };
 /** Chooses where an input gets its sound. With -1 it makes a new one, once something is chosen. */
 function sourceDialog(i) {
   const cur = S.strips[i]?.source || {}, use = (kind, id, label) => () => {
     if (i < 0) {
-      // Others hear a microphone and you don't, everything else starts with you.
-      const n = S.strips.length, mic = kind === 'device'; send({ c: 'batch', cmds: [{ c: 'addStrip', kind, id, label, color: iconFor(kind, id), name: mic ? 'Mic' : kind === 'loopback' ? deviceName(label).model : label || 'Input' }, ...(mic ? [{ c: 'set', path: `strips.${n}.sends.0`, value: false }, { c: 'set', path: `strips.${n}.sends.5`, value: true }] : [])] }); return closeDlg();
+      const mic = kind === 'device', add = { c: 'addStrip', kind, id, label, color: iconFor(kind, id), name: mic ? 'Mic' : kind === 'loopback' ? deviceName(label).model : label || 'Input' }; send(mic ? asMic(add) : add); return closeDlg();
     } send({ c: 'batch', cmds: [['kind', 'none'], ['id', id], ['label', label], ['kind', kind]].map(([k, v]) => ({ c: 'set', path: `strips.${i}.source.${k}`, value: v })) }); closeDlg(); };
   const it = (kind, id, title, sub, label = title) => ({ title, sub, on: cur.kind === kind && (cur.id === id || !id), pick: use(kind, id, label) }), dev = kind => d => { const n = deviceName(d.name); return it(kind, d.id, n.model, d.isDefault ? 'Windows default' : n.kind, d.name); }; let list = null;
   // Only one input can have everything else, so choosing it here takes it from the other one.
@@ -47,17 +50,17 @@ let picked = {};
 /** First run. Stays open while the driver installs, then rebuilds itself with the answers kept. */
 function setup(again) {
   if (!S || $('#dlg').open && again !== true) return; if (again !== true) picked = {}; const c = status.virtual, up = plugged(), l = i => devices.filter(d => d.isInput === i && !d.own).sort(byName), outs = l(false), ins = l(true), known = (list, id, last) => (list.find(d => d.id === id) || list.find(d => d.isDefault && !foreign(d)) || list.find(d => d.id === last))?.id || '', O = (list, none) => [['', none], ...list.map(d => [d.id, d.name + (d.isDefault ? ', Windows default' : '')])];
-  const a = select(O(outs, 'Choose a device'), picked.a ?? known(outs, S.buses[0].device, S.settings.lastOutput), v => picked.a = v, 'Where you listen'), m = select(O(ins, 'No microphone'), picked.m ?? known(ins, S.strips[0]?.source.id, S.settings.lastInput), v => picked.m = v, 'Microphone'); picked.all ??= true;
+  const a = select(O(outs, 'Choose a device'), picked.a ?? known(outs, S.buses[0].device, S.settings.lastOutput), v => picked.a = v, 'Where you listen'), m = select(O(ins, 'No microphone'), picked.m ?? known(ins, S.strips.find(s => s.source.kind === 'device')?.source.id, S.settings.lastInput), v => picked.m = v, 'Microphone'); picked.all ??= true;
   $('#dlg').dataset.setup = 1; dialog(h('h2', {}, 'Set up your mixer'), h('div.field', {}, h('label', {}, 'Where do you listen?'), a), h('div.field', {}, h('label', {}, 'Your microphone'), m),
     up ? [check('Play every app through the mixer', { get: () => picked.all, set: v => picked.all = v, deps: [] }, 'Windows then plays into Tributary, and the sound arrives in the input Everything else. When Tributary is closed, Windows goes back to your own device by itself.'), h('p', {}, 'For calls and streams, choose “Microphone (Tributary)” in Discord, OBS or your game.')]
       : h('div.field', {}, h('label', {}, 'Tributary in Windows'), c.phase === 'busy' ? h('p.working', { role: 'status' }, c.message || 'Working…') : [h('p', {}, 'Adds one output, so every app can play into the mixer, and one microphone, so Discord, OBS and games can hear your mix.'), c.phase === 'error' && h('p.bad', { role: 'alert' }, icon('warn'), c.message), h('div.row', {}, h('button', { onclick: () => send({ c: 'virtualInstall' }) }, c.phase === 'error' ? 'Try again' : 'Install')), h('p.dim', {}, 'Windows asks for permission once and USB devices may disconnect for a moment. The driver has caused blue screens on some PCs, so save your work first.')]),
     h('div.acts', {}, h('button', { onclick: () => { set('settings.setupDone', true); closeDlg(); } }, 'Skip'), h('button.primary', { onclick: () => { send({ c: 'setup', listen: a.value, mic: m.value, everything: up && picked.all }); closeDlg(); } }, 'Start mixing')));
 }
 function sceneMenu() {
-  const name = h('input', { placeholder: 'Name', maxlength: 60, 'aria-label': 'Scene name', value: scene }), save = () => { const n = name.value.trim(); if (!n) return name.focus(); send({ c: 'sceneSave', name: n }); scene = n; $('#sceneMenu').hidePopover(); toast(`Saved scene ${n}`); };
+  const name = h('input', { placeholder: 'Name', maxlength: 60, 'aria-label': 'Scene name', value: scene === 'Default' ? '' : scene }), save = () => { const n = name.value.trim(); if (!n) return name.focus(); send({ c: 'sceneSave', name: n }); $('#sceneMenu').hidePopover(); toast(`Saved scene ${n}`); };
   name.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') save(); };
-  const load = (s, hint) => h('button.opt' + (s === scene ? '.on' : ''), { onclick: () => { const was = scene; scene = s; send({ c: 'sceneLoad', name: s }); $('#sceneMenu').hidePopover(); toast(s === 'Default' ? 'Back to the default mix' : `Loaded scene ${s}`, false, ['Undo', () => { scene = was; send({ c: 'sceneUndo' }); }]); } }, h('span', {}, s), hint && h('small', {}, hint), s === scene && icon('check'));
-  $('#sceneMenu').replaceChildren(h('div.scenes', {}, h('div', {}, load('Default', 'Reset, keep my devices')), scenes.map(s => h('div', {}, load(s), confirmButton('Delete', () => { if (s === scene) scene = ''; send({ c: 'sceneDelete', name: s }); $('#sceneMenu').hidePopover(); }, '.quiet')))), !scenes.length && h('p.dim', {}, 'A scene remembers every level, route and effect. Save one for calls and one for streaming, then switch with a click or a shortcut.') || '', h('div.row', {}, name, h('button.primary', { onclick: save }, 'Save')));
+  const load = (s, hint) => h('button.opt' + (s === scene ? '.on' : ''), { onclick: () => { send({ c: 'sceneLoad', name: s }); $('#sceneMenu').hidePopover(); toast(s === 'Default' ? 'Back to the default mix' : `Loaded scene ${s}`, false, ['Undo', () => send({ c: 'sceneUndo' })]); } }, h('span', {}, s), hint && h('small', {}, hint), s === scene && icon('check'));
+  $('#sceneMenu').replaceChildren(h('div.scenes', {}, h('div', {}, load('Default', 'Reset, keep my devices')), scenes.map(s => h('div', {}, load(s), confirmButton('Delete', () => { send({ c: 'sceneDelete', name: s }); $('#sceneMenu').hidePopover(); }, '.quiet')))), !scenes.length && h('p.dim', {}, 'A scene remembers every level, route and effect. Save one for calls and one for streaming, then switch with a click or a shortcut.') || '', h('div.row', {}, name, h('button.primary', { onclick: save }, 'Save')));
 }
 function addOutput() {
   const free = (a, z) => mixes(true).filter(i => i >= a && i < z && !shown(i)), you = free(0, 5)[0], cmd = (b, v) => Object.entries(v).map(([k, value]) => ({ c: 'set', path: `buses.${b}.${k}`, value })), used = S.buses.map(b => b.device);
@@ -65,6 +68,21 @@ function addOutput() {
   const hear = d => { const n = deviceName(d.name); return { title: n.model, sub: n.kind, pick: () => { send({ c: 'batch', cmds: [...cmd(you, { name: n.kind || n.model, deviceLabel: d.name, device: d.id }), ...S.strips.map((s, k) => ({ c: 'set', path: `strips.${k}.sends.${you}`, value: s.sends[0] }))] }); closeDlg(); } }; };
   const others = b => { const mic = own(tags[b]); return { title: S.buses[b].name, sub: mic ? `Shows up as ${mic.name}` : 'To record, or for a device you choose later', pick: () => { if (mic) send({ c: 'batch', cmds: cmd(b, { deviceLabel: mic.name, device: 'mic:' + tags[b] }) }); closeDlg(); card = false; openCard('buses', b); } }; };
   chooser('Add an output', '', () => [['Another place for you to listen', 'head', you == null ? [] : devices.filter(d => !d.isInput && !d.own && !foreign(d) && !used.includes(d.id)).sort(byName).map(hear), you == null ? 'All five are in use.' : null], ['A mix for others', 'cast', free(5, 8).map(others), free(5, 8).length ? 'Drag sounds to it to choose what they hear.' : 'All three are in use.']]);
+}
+/* ---------- shortcuts ---------- */
+let what = { on: 'strips.0', act: '', by: 3 }, unlisten = null, keyNames = null; navigator.keyboard?.getLayoutMap?.().then(m => { keyNames = m; }, () => { });
+/** A shortcut in words. A key goes by what is printed on it. */
+const nice = t => t.startsWith('key:') ? t.slice(4).split('+').map(k => { const n = keyNames?.get(k); return n ? n === 'ß' ? n : n.toUpperCase() : k.replace(/^(Key|Digit|Arrow)/, ''); }).join(' + ') : t.replace(/^cc:(\d+):(\d+)/, 'MIDI knob $2 (ch $1)').replace(/^note:(\d+):(\d+)/, 'MIDI note $2 (ch $1)');
+/** Waits for a key or a MIDI control and makes it do what is chosen. Whoever draws the page again calls unlisten first, or it would still take the next key. */
+function learnButton(label) {
+  const idle = 'Press a key or MIDI control', btn = h('button.primary', {}, idle);
+  btn.onclick = () => {
+    if (unlisten) return unlisten(); btn.textContent = 'Listening. Esc cancels'; send({ c: 'learn', on: true });
+    const end = t => { removeEventListener('keydown', key, true); learnCb = unlisten = null; send({ c: 'learn', on: false }); btn.textContent = idle; if (!t) return; const [a, target] = what.act.split('|'), action = a.replace(/[+-]$/, ''); if (action === 'value' && t.startsWith('key:')) return toast('That one needs a MIDI knob or fader. For keys, choose “Turn it up” or “Turn it down”.', true); send({ c: 'bindAdd', trigger: t, action, target, amount: action === 'step' ? what.by * (a.endsWith('-') ? -1 : 1) : 0, label: label() + (action === 'step' ? ` by ${what.by} dB` : '') }); };
+    const key = e => { e.preventDefault(); e.stopPropagation(); if (e.key === 'Escape') return end(); if (['Control', 'Alt', 'Shift', 'Meta', 'AltGraph'].includes(e.key)) return; const gr = e.getModifierState('AltGraph'); /* Windows sees Alt Gr as both. */ end('key:' + (e.ctrlKey || gr ? 'Ctrl+' : '') + (e.altKey || gr ? 'Alt+' : '') + (e.shiftKey ? 'Shift+' : '') + e.code); };
+    addEventListener('keydown', key, true); learnCb = end; unlisten = () => end();
+  };
+  return btn;
 }
 /** Updates. The button in the top bar is only there when there is something to install. */
 function showUpdate() {
@@ -84,13 +102,20 @@ function updateBox() {
     line.textContent = { checking: 'Looking for a newer version…', latest: `Tributary ${u.current} is the newest version.`, found: `Tributary ${u.version} is out. You have ${u.current}. ${u.message}`, loading: `Downloading Tributary ${u.version}, ${u.percent}%`, installing: 'Installing. Tributary closes and comes back in a moment.', failed: u.message }[u.phase] || `This is Tributary ${u.current}.`;
     acts.replaceChildren(u.phase === 'found' ? h('button.primary', { onclick: updateDialog }, 'Update') : h('button', { disabled: ['checking', 'loading', 'installing'].includes(u.phase), onclick: () => send({ c: 'updateCheck' }) }, 'Look for an update'));
   });
-  return [h('h2', {}, 'Updates'), line, acts, check('Look every day', 'settings.updates', 'Asks GitHub, where Tributary comes from. Nothing about you or this PC is sent.')];
+  return [h('h2', {}, 'Updates'), line, acts, check('Look every day', 'settings.updates', 'After every start and then once a day, this asks GitHub, where Tributary comes from. Nothing about you or this PC is sent.')];
 }
 const CLEANERS = { best: ['Best', 'Knows a voice from everything else, such as keyboards, traffic and barking dogs. Holds this input back by about 70 ms.'], quick: ['Quick', 'Also knows a voice, but has less time to listen, so a bit more noise stays. About 30 ms.'], light: ['Light', 'Only takes out steady noise such as fans and hiss. For music and games, or an older PC. 11 ms.'] };
 const cleaner = p => `${CLEANERS[get(p + '.denoise.kind')]?.[0]}, ${pct(get(p + '.denoise.amount'))}`;
+const tooSlow = p => { const n = [get(p + '.enhance.on') && 'Enhance voice', get(p + '.denoise.on') && 'noise removal'].filter(Boolean).join(' and '); return `This PC can’t keep up with this one, so Light does the work. Switch ${n} off and on to try again.`; };
+/** The step that makes a microphone sound like one in a studio. Only for inputs that carry a voice. */
+const enhancer = p => isMic(get(p)) || get(p + '.enhance.on') ? { enhance: { t: 'Enhance voice', help: 'Takes out noise and echo, evens tone and level, softens sharp S sounds.', on: 'enhance.on', sum: () => pct(get(p + '.enhance.amount')), dep: ['enhance.amount'] } } : {};
+function enhanceBox(p) {
+  const i = +p.split('.')[1], hint = h('p.dim'), show = () => { const t = status.strips[i]?.slow ? tooSlow(p) : `${get(p + '.denoise.on') ? 'Noise removal says how much noise goes. ' : 'You don’t need noise removal as well. '}${get(p + '.denoise.kind') === 'best' ? 'Holds this input back by about 70 ms. For about 30 ms, choose Quick under Noise removal.' : 'Holds this input back by about 30 ms. For a cleaner voice, choose Best under Noise removal, at about 70 ms.'}`; if (hint.textContent !== t) hint.textContent = t; }; for (const d of ['status', p + '.denoise.kind', p + '.denoise.on', p + '.enhance.on']) pw(d, show);
+  return [h('div', {}, param('Strength', p + '.enhance.amount', lin(0, 1, 1, pct)), hint)];
+}
 /** How the noise behind an input is taken out. */
 function denoiseBox(p) {
-  const q = p + '.denoise', i = +p.split('.')[1], hint = h('p.dim'), show = () => { const t = status.strips[i]?.slow ? 'This PC can’t keep up with this one, so Light does the work. Switch noise removal off and on to try again.' : CLEANERS[get(q + '.kind')]?.[1]; if (hint.textContent !== t) hint.textContent = t; }; pw('status', show); pw(q + '.kind', show);
+  const q = p + '.denoise', i = +p.split('.')[1], hint = h('p.dim'), show = () => { const k = get(q + '.kind'), t = status.strips[i]?.slow ? tooSlow(p) : k === 'light' && get(p + '.enhance.on') ? 'Enhance voice has to know a voice, so Quick does the work while it is on. About 30 ms.' : CLEANERS[k]?.[1]; if (hint.textContent !== t) hint.textContent = t; }; for (const d of ['status', q + '.kind', q + '.on', p + '.enhance.on']) pw(d, show);
   const pick = h('div.seg', { role: 'group', 'aria-label': 'Kind of noise removal' }, Object.entries(CLEANERS).map(([k, [t]]) => { const b = h('button', { onclick: () => set(q + '.kind', k) }, t); pw(q + '.kind', () => b.setAttribute('aria-pressed', String(get(q + '.kind') === k))); return b; }));
   return [h('div.field', {}, h('label', {}, 'Kind'), pick, hint), h('div', {}, param('Strength', q + '.amount', lin(0, 1, .7, pct)), get(p + '.source.kind') === 'device' && check('Skip Windows’ own noise removal', q + '.raw', 'Takes the microphone as it is, so its sound isn’t cleaned twice. Not for Light.'))];
 }

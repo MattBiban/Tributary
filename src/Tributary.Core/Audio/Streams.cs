@@ -16,13 +16,13 @@ public sealed unsafe class CaptureStream : IAudioSource
     }
     void Run(SourceKind kind, string id, int pid, bool quick, bool raw)
     {
-        IntPtr mm = 0; IAudioClient? c = null; using var ev = new AutoResetEvent(false);
+        IntPtr mm = 0; IAudioClient? c = null; object? service = null; using var ev = new AutoResetEvent(false);
         try
         {
             c = kind == SourceKind.App ? Client.ForProcess(pid) : Client.ForDevice(id); int ch; raw = raw && Client.Raw(c);
             try { ch = Client.Init(c, kind == SourceKind.Device ? 0 : Client.Loopback, quick, ev, out _, kind == SourceKind.App ? 200000 : 0); }
             catch (AudioException) when (raw) { Marshal.ReleaseComObject(c); c = null; c = Client.ForDevice(id); ch = Client.Init(c, 0, quick, ev, out _); }
-            Native.Check(c.GetService(typeof(IAudioCaptureClient).GUID, out var o), "Can't start device"); var cap = (IAudioCaptureClient)o;
+            Native.Check(c.GetService(typeof(IAudioCaptureClient).GUID, out service), "Can't start device"); var cap = (IAudioCaptureClient)service;
             float[] l = new float[8192], r = new float[8192]; mm = Native.ProAudio(); Native.Check(c.Start(), "Can't start device"); _ready.Set();
             while (!_stop)
             {
@@ -43,7 +43,7 @@ public sealed unsafe class CaptureStream : IAudioSource
             }
         }
         catch (Exception e) { Error = e.Message; Faulted = true; }
-        finally { try { c?.Stop(); } catch { } if (c != null) Marshal.ReleaseComObject(c); Native.Revert(mm); _ready.Set(); }
+        finally { try { c?.Stop(); } catch { } if (service != null) Marshal.ReleaseComObject(service); if (c != null) Marshal.ReleaseComObject(c); Native.Revert(mm); _ready.Set(); }
     }
     public void Read(Span<float> l, Span<float> r) => _reader.Read(l, r);
     public void Dispose() { _stop = true; _t.Join(1500); }
@@ -52,7 +52,7 @@ public sealed unsafe class CaptureStream : IAudioSource
 /// <summary>Every app without an input of its own: one capture per app, added up. <see cref="AppTree.Rest"/> decides which.</summary>
 public sealed class RestStream : IAudioSource
 {
-    readonly Dictionary<int, (CaptureStream? stream, long retry)> _all = []; volatile CaptureStream[] _live = []; readonly float[] _l = new float[Engine.Block], _r = new float[Engine.Block];
+    readonly Dictionary<int, (CaptureStream? stream, long retry)> _all = []; volatile CaptureStream[] _live = []; bool _gone; readonly float[] _l = new float[Engine.Block], _r = new float[Engine.Block];
     public bool Faulted => false; public string Error => ""; public long Underruns { get { long n = 0; foreach (var s in _live) n += s.Underruns; return n; } } public float LatencyMs { get { float m = 0; foreach (var s in _live) m = MathF.Max(m, s.LatencyMs); return m; } }
     /// <summary>Starts and stops captures until exactly these processes are heard. Control thread only.</summary>
     public void Track(IReadOnlySet<int> pids, bool quick)
@@ -60,14 +60,16 @@ public sealed class RestStream : IAudioSource
         long now = Environment.TickCount64; var gone = new List<CaptureStream>(); bool changed = false;
         foreach (var (pid, (s, retry)) in _all.ToArray()) if (!pids.Contains(pid) || (s == null || s.Faulted) && now >= retry) { _all.Remove(pid); if (s != null) { gone.Add(s); changed = true; } }
         foreach (int pid in pids) if (!_all.ContainsKey(pid)) { var s = new CaptureStream(SourceKind.App, "", pid, quick); if (s.Faulted) { s.Dispose(); s = null; } _all[pid] = (s, now + 3000); changed |= s != null; }
-        if (changed) _live = [.. _all.Values.Select(x => x.stream).OfType<CaptureStream>()]; foreach (var s in gone) s.Dispose();
+        // The input can be deleted while an app is being opened. Then nobody would ever close that capture.
+        CaptureStream[] open = [.. _all.Values.Select(x => x.stream).OfType<CaptureStream>()]; lock (_all) if (_gone) { gone.AddRange(open); _all.Clear(); } else if (changed) _live = open;
+        foreach (var s in gone) s.Dispose();
     }
     public void Read(Span<float> l, Span<float> r)
     {
         l.Clear(); r.Clear(); var a = _l.AsSpan(0, l.Length); var b = _r.AsSpan(0, r.Length);
         foreach (var s in _live) { s.Read(a, b); for (int i = 0; i < a.Length; i++) { l[i] += a[i]; r[i] += b[i]; } }
     }
-    public void Dispose() { var l = _live; _live = []; _all.Clear(); foreach (var s in l) s.Dispose(); }
+    public void Dispose() { CaptureStream[] l; lock (_all) { _gone = true; l = _live; _live = []; } foreach (var s in l) s.Dispose(); }
 }
 
 public sealed unsafe class RenderStream : IBusSink
@@ -92,8 +94,12 @@ public sealed unsafe class RenderStream : IBusSink
         _e = e; _reader = new DriftReader(_fifo, 960, false, quick);
         if (rate != 0)
         {
-            using var en = new NAudio.CoreAudioApi.MMDeviceEnumerator(); var d = en.GetDevice(deviceId);
-            if (d.AudioEndpointVolume.HardwareSupport.HasFlag(NAudio.CoreAudioApi.EEndpointHardwareSupport.Volume)) d.Dispose(); else { _dev = d; d.AudioEndpointVolume.OnVolumeNotification += _ => woken?.Invoke(); Follow(); }
+            try
+            {
+                using var en = new NAudio.CoreAudioApi.MMDeviceEnumerator(); var d = en.GetDevice(deviceId);
+                if (d.AudioEndpointVolume.HardwareSupport.HasFlag(NAudio.CoreAudioApi.EEndpointHardwareSupport.Volume)) d.Dispose(); else { _dev = d; d.AudioEndpointVolume.OnVolumeNotification += _ => woken?.Invoke(); Follow(); }
+            }
+            catch (COMException) { /* It was unplugged a moment ago. Opening it, which comes next, says so. */ }
         }
         _t = new Thread(() => Run(deviceId, quick, rate)) { IsBackground = true, Name = "Render" }; _t.Start(); _ready.Wait(4000);
     }

@@ -60,10 +60,11 @@ RestartApplications=no
 
 [InstallDelete]
 ; The interface is replaced as a whole, or files of an older version would stay behind. Up to 1.0 .NET was in here too.
-Type: filesandordirs; Name: "{app}\ui"
-Type: filesandordirs; Name: "{app}\runtimes"
-Type: files; Name: "{app}\*.dll"
-Type: files; Name: "{app}\createdump.exe"
+; Only where Tributary already is. In a folder of anything else, these could be somebody's files.
+Type: filesandordirs; Name: "{app}\ui"; Check: Ours
+Type: filesandordirs; Name: "{app}\runtimes"; Check: Ours
+Type: files; Name: "{app}\*.dll"; Check: Ours
+Type: files; Name: "{app}\createdump.exe"; Check: Ours
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\dotnet"
@@ -429,6 +430,11 @@ begin
   Folder := ExpandConstant('{app}\dotnet');
   if DirExists(Folder) and not DelTree(Folder, True, True, True) or not RenameFile(Folder + '-new', Folder) then
     Result := 'The new .NET could not be put in place. Something may be using ' + Folder + '. Restart Windows and run this setup again.';
+end;
+
+function Ours: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\Tributary.exe'));
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

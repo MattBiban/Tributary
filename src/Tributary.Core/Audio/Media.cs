@@ -57,11 +57,11 @@ public sealed class Recorder : IDisposable
         var b = new Track?[MixerState.BusCount]; var s = new Track?[MixerState.MaxStrips];
         foreach (var (i, n) in buses) b[i] = new($"Bus {MixerState.BusTags[i]} {Safe(n)}"); foreach (var (i, n) in strips) s[i] = new($"Input {i + 1} {Safe(n)}");
         var all = b.Concat(s).OfType<Track>().ToArray(); if (all.Length == 0) throw new InvalidOperationException("Choose at least one bus or the inputs to record.");
-        foreach (var t in all) Open(t);
+        try { foreach (var t in all) Open(t); } catch { foreach (var t in all) t.File?.Dispose(); throw; }
         _stop = false; Dropped = 0; _start = Environment.TickCount64; LastPath = _dir; _strips = s; _buses = b;
         _t = new Thread(() =>
         {
-            for (int n = 1; !_stop; n++) { Thread.Sleep(50); foreach (var t in all) Try(t, () => { Drain(t); if (n % 60 == 0) Stamp(t); }); }
+            for (int n = 1; !_stop; n++) { Thread.Sleep(50); foreach (var t in all) Try(t, () => { Drain(t); if (n % 60 == 0) Stamp(t); }); if (all.All(t => t.File == null)) { /* Nothing is being written any more, so it isn't a recording either. */ _strips = _buses = null; _t = null; return; } }
             foreach (var t in all) Try(t, () => { Drain(t); Close(t); });
         }) { IsBackground = true, Name = "Recorder" }; _t.Start();
     }
@@ -82,12 +82,13 @@ public sealed class Recorder : IDisposable
         lock (_rgate)
         {
             if (_rl == null || _rr == null || _rfill == 0) throw new InvalidOperationException("The replay buffer is off or empty."); Directory.CreateDirectory(folder);
-            int n = Math.Min(_rfill, RN), p = _rp; var path = Path.Combine(folder, $"Replay {DateTime.Now:yyyy-MM-dd HH-mm-ss}.wav"); using var f = File.Create(path); Header(f, n * 6L); var b = new byte[6];
-            using var o = new BufferedStream(f, 1 << 16); for (int i = 0; i < n; i++) { int k = (p - n + i + RN) % RN; Put(b, 0, _rl[k]); Put(b, 3, _rr[k]); o.Write(b); }
+            // The mixer goes on writing over the oldest sound. So this works on a copy, and leaves out what may be replaced while copying.
+            int p = Volatile.Read(ref _rp), n = Math.Min(_rfill, RN - Engine.Rate / 5); var (l, r) = ((float[])_rl.Clone(), (float[])_rr.Clone()); var path = Path.Combine(folder, $"Replay {DateTime.Now:yyyy-MM-dd HH-mm-ss}.wav"); using var f = File.Create(path); Header(f, n * 6L); var b = new byte[6];
+            using var o = new BufferedStream(f, 1 << 16); for (int i = 0; i < n; i++) { int k = (p - n + i + RN) % RN; Put(b, 0, l[k]); Put(b, 3, r[k]); o.Write(b); }
             o.Flush(); return LastPath = path;
         }
     }
-    static string Safe(string n) { foreach (var c in Path.GetInvalidFileNameChars()) n = n.Replace(c, '_'); return n.Trim().TrimEnd('.'); }
+    static string Safe(string n) { foreach (var c in Path.GetInvalidFileNameChars()) n = n.Replace(c, '_'); n = n.Trim(); return (n.Length > 80 ? n[..80] : n).TrimEnd('.', ' '); }
     void Open(Track t) { t.File = new FileStream(Path.Combine(_dir, t.Name + (t.Part > 1 ? $" part {t.Part}" : "") + ".wav"), FileMode.Create, FileAccess.Write, FileShare.Read); t.Bytes = 0; Header(t.File, 0); }
     static void Close(Track t) { Stamp(t); t.File!.Dispose(); t.File = null; }
     /// <summary>Writes the length into the file, every few seconds too. A recording that is cut short by a crash or a power cut still plays.</summary>

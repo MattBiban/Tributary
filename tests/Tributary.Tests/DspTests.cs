@@ -160,6 +160,69 @@ public class DspTests
         Go(100, true, true); long was = GC.GetAllocatedBytesForCurrentThread(), at = System.Diagnostics.Stopwatch.GetTimestamp(); Go(4000, true, true); Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - was); Assert.InRange(System.Diagnostics.Stopwatch.GetElapsedTime(at).TotalMilliseconds, 0, 500);
         Assert.True(v.TooSlow(true)); Assert.False(v.TooSlow(false)); Assert.True(v.Late > 10); Go(1, false, true); Assert.False(v.TooSlow(true));
     }
+    /// <summary>A voice as the studio stage gets it: a spectrum 100 times a second, with words, pauses and an S now and then. Its colour is the average of many voices (Byrne and others, 1994).</summary>
+    sealed class Speaker(double lufs, Func<double, double>? mic = null)
+    {
+        static readonly double[] F = [80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000], Db = [43.5, 54.4, 57.7, 56.8, 60.2, 60.3, 59, 62.1, 62.1, 60.5, 56.8, 53.7, 53, 52, 48.7, 48.1, 46.8, 45.6, 44.5, 44.3, 43.7, 43.4, 41.3, 40.7];
+        readonly Random _r = new(3); int _t; public readonly float[] Re = new float[481], Im = new float[481]; public readonly Studio Desk = new(); double _sum; int _n;
+        static double Colour(double f) { f = Math.Clamp(f, 80, 16000); int i = 0; while (i < 22 && F[i + 1] < f) i++; double t = Math.Log(f / F[i]) / Math.Log(F[i + 1] / F[i]); return Db[i] + (Db[i + 1] - Db[i]) * t - 10 * Math.Log10(f); }
+        /// <summary>Loudness of one frame that both ears hear, by ITU-R BS.1770, before or after the desk.</summary>
+        double Lufs(bool after) { double s = 0; for (int k = 1; k < 480; k++) { double f = k * 50, w = 1 / (1 + Math.Pow(50 / f, 4)) * (1 + 1.5 / (1 + Math.Pow(1700 / f, 4))), g = after ? Desk.Gain[k] : 1; s += (Re[k] * Re[k] + Im[k] * Im[k]) * g * g * w; } return -.691 + 10 * Math.Log10(4 * s / 960 / 480 + 1e-20); }
+        double _scale = double.NaN;
+        void Frame(double db, double hiss)
+        {
+            for (int k = 0; k < 481; k++) { double f = k * 50, a = k is 0 or 480 ? 0 : Math.Pow(10, (Colour(f) + (mic?.Invoke(f) ?? 0) + (f is > 5000 and < 9000 ? hiss : 0) + db) / 20), p = _r.NextDouble() * 2 * Math.PI, q = Math.Sqrt(-Math.Log(1 - _r.NextDouble())); Re[k] = (float)(a * q * Math.Cos(p)); Im[k] = (float)(a * q * Math.Sin(p)); }
+        }
+        public void Say(double seconds, float amount = 1, bool measure = false)
+        {
+            if (double.IsNaN(_scale)) { double s = 0; for (int i = 0; i < 50; i++) { Frame(0, 0); s += Math.Pow(10, Lufs(false) / 10); } _scale = lufs - 10 * Math.Log10(s / 50); }
+            for (int i = 0; i < seconds * 100; i++, _t++) { bool pause = _t % 250 > 200; Frame(_scale + (pause ? -45 : 5 * Math.Sin(_t * .09)), 0); Desk.Next(Re, Im, amount); if (measure && !pause) { _sum += Math.Pow(10, Lufs(true) / 10); _n++; } }
+        }
+        public void Hiss(int frames) { for (int i = 0; i < frames; i++) { Frame(_scale, 25); Desk.Next(Re, Im, 1); } }
+        public void Silence(double seconds, double below = 45) { for (int i = 0; i < seconds * 100; i++) { Frame(_scale - below, 0); Desk.Next(Re, Im, 1); } }
+        public double Loudness => 10 * Math.Log10(_sum / _n);
+        /// <summary>What the desk does at a frequency, against what it does at 1 kHz.</summary>
+        public double At(double f) => Of(f) - Of(1000); public double Of(double f) => 20 * Math.Log10(Desk.Gain[(int)(f / 50)]);
+    }
+    [Fact]
+    public void AGoodVoiceStaysItself() { var v = new Speaker(-18); v.Say(20); foreach (var f in new[] { 150, 250, 400, 600, 1600, 2500, 4000, 6000, 10000 }) Assert.InRange(v.At(f), -3, 3); Assert.True(v.At(50) < -6); }
+    [Fact]
+    public void AMuffledMicrophoneOpensUp() { var v = new Speaker(-18, f => f > 3000 ? -14 : f < 300 ? 9 : 0); v.Say(20); Assert.InRange(v.At(8000), 7, 16); Assert.InRange(v.At(5000), 6, 16); Assert.InRange(v.At(200), -10, -3); }
+    [Fact]
+    public void EveryVoiceEndsUpEquallyLoud() { foreach (var level in new[] { -34, -18, -8 }) { var v = new Speaker(level); v.Say(15); v.Say(10, 1, true); Assert.InRange(v.Loudness, -19.5, -16.5); } }
+    [Fact]
+    public void APauseChangesNothing() { var v = new Speaker(-30); v.Say(15); v.Say(1); double a = v.Of(1000), b = v.Of(8000); v.Silence(60); Assert.InRange(v.Of(1000) - a, -4, 4); Assert.InRange(v.Of(8000) - b, -4, 4); }
+    [Theory, InlineData(5), InlineData(30)]
+    public void TheFirstWordAfterALongPauseIsNotLoud(int minutes)
+    {
+        // Somebody is away while the keyboard still comes through a little. That is no voice to learn from, and no reason to turn everything up.
+        var v = new Speaker(-20); v.Say(20); v.Silence(minutes * 60, 33); double a = v.Of(1000); v.Say(.3, 1, true); Assert.InRange(v.Loudness, -30, -13); v.Say(3); if (minutes == 5) Assert.InRange(v.Of(1000) - a, -3, 3); foreach (var f in new[] { 250, 2500, 6000 }) Assert.InRange(v.At(f), -4, 4);
+    }
+    [Fact]
+    public void ABumpDoesNotTurnTheVoiceDown() { var v = new Speaker(-38); v.Say(15); v.Say(1); double a = v.Of(1000); v.Silence(.03, -38); v.Say(.3); v.Say(5, 1, true); Assert.InRange(v.Of(1000) - a, -4, 4); Assert.InRange(v.Loudness, -21, -15); }
+    [Fact]
+    public void SwitchingOffForgetsTheVoice() { var v = new Speaker(-34); v.Say(10); Assert.True(v.Of(1000) > 10); v.Say(1, 0); v.Silence(.5); Assert.InRange(v.Of(1000), -1, 1); }
+    [Fact]
+    public void ASharpSIsSoftened() { var v = new Speaker(-18); v.Say(20); double was = v.At(7000); v.Hiss(4); Assert.InRange(v.At(7000) - was, -11, -4); Assert.InRange(v.At(3000), -3, 3); }
+    [Fact]
+    public void WithoutTheStudioNothingIsTouched()
+    {
+        var v = new Speaker(-30, f => f > 3000 ? -14 : 0); v.Say(1, 0); Assert.False(v.Desk.Next(v.Re, v.Im, 0)); Assert.True(v.Desk.Next(v.Re, v.Im, 1)); v.Say(5); Assert.True(v.Of(1000) > 3);
+        // Switching off fades out and then leaves the sound alone.
+        v.Say(1, 0); Assert.False(v.Desk.Next(v.Re, v.Im, 0)); long was = GC.GetAllocatedBytesForCurrentThread(); for (int i = 0; i < 100; i++) v.Desk.Next(v.Re, v.Im, 1); Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - was);
+    }
+    [Theory, InlineData(true), InlineData(false)]
+    public void EnhancingMakesAQuietVoiceLouderInItsPlace(bool best)
+    {
+        // Noise is no voice to the network, so the strength at 0 lets half of it through. That is enough for the studio to work on.
+        using var v = new VoiceCleaner(); while (!v.Idle) Thread.Sleep(1); var rnd = new Random(6); float[] l = new float[B], r = new float[B]; float low = 0; double a = 0, b = 0;
+        for (int i = 0; i < 4000; i++)
+        {
+            for (int k = 0; k < B; k++) { low += ((float)rnd.NextDouble() - .5f - low) * .1f; l[k] = low * .06f; r[k] = low * .03f; }
+            v.Process(true, best, 0, l, r, B, i < 2000 ? 0 : 1); while (!v.Idle) Thread.SpinWait(50); double p = 0; foreach (var x in l) p += x * x; if (i is > 1000 and < 2000) a += p; if (i > 3000) { b += p; for (int k = 0; k < B; k++) Assert.Equal(l[k] * .5f, r[k], .02f + MathF.Abs(l[k]) * .1f); }
+        }
+        Assert.InRange(10 * Math.Log10(b / a), 10, 30); Assert.Equal(0, v.Late);
+    }
     [Theory, InlineData(7), InlineData(-5)]
     public void PitchShiftMovesTheFrequency(float semis)
     {

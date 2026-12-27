@@ -19,9 +19,9 @@ public enum DenoiseKind { Best, Quick, Light }
 public sealed class DenoiseState
 {
     public bool On; public DenoiseKind Kind; [Range(0, 1)] public float Amount = .7f; /* Take the microphone before Windows and its driver clean it. */ public bool Raw = true;
-    /// <summary>What was cleaned once, badly, can't be cleaned well again. So the microphone comes untouched, but only while a network looks after it.</summary>
-    internal bool WantsRaw => On && Raw && Kind != DenoiseKind.Light;
 }
+/// <summary>Makes a microphone sound like one in a studio: without noise and echo, with an even tone and level. Noise removal says how much noise goes, if it is on.</summary>
+public sealed class EnhanceState { public bool On; [Range(0, 1)] public float Amount = 1; }
 public sealed class HpfState { public bool On; [Range(20, 500)] public float Freq = 80; }
 public sealed class GateState
 {
@@ -62,10 +62,14 @@ public sealed class StripState
     /* Front is -1, rear is 1. */ [Range(-1, 1)] public float Depth; /* Mute centre. */ public bool NoCentre; public ToneState Tone = new();
     public bool Mute; public bool Solo; [Range(-60, 12)] public float Gain;
     [Range(-12, 12)] public float Pitch; [Range(0, 1)] public float Drive;
-    public DenoiseState Denoise = new(); public HpfState Hpf = new(); public GateState Gate = new(); public CompState Comp = new();
+    public DenoiseState Denoise = new(); public EnhanceState Enhance = new(); public HpfState Hpf = new(); public GateState Gate = new(); public CompState Comp = new();
     public DeessState Deess = new(); public EqState Eq = new(); public LimitState Limit = new(); public DuckState Duck = new();
     [Range(0, 1)] public float Reverb; [Range(0, 1)] public float Delay; /* Whether the effect follows the fader. */ public bool ReverbPost = true; public bool DelayPost = true;
     public bool[] Sends = new bool[MixerState.BusCount]; [Range(-60, 12)] public float[] SendGain = new float[MixerState.BusCount];
+    /// <summary>One network takes the noise out for both. Whether it is needed, whether it may look ahead, and how much noise goes.</summary>
+    internal bool Network => Enhance.On || Denoise is { On: true, Kind: not DenoiseKind.Light }; internal bool Best => Denoise.Kind == DenoiseKind.Best; internal float Quiet => Denoise.On ? Denoise.Amount : Enhance.Amount;
+    /// <summary>What was cleaned once, badly, can't be cleaned well again. So the microphone comes untouched, but only while a network looks after it.</summary>
+    internal bool WantsRaw => Network && Denoise.Raw;
     /* How wide its strip is in the Scene view, 0 for the standard width, and whether it is folded to a slim column. */ [Range(0, 600)] public float Lane; public bool Folded;
 }
 /// <summary>Takes only the rates that sound devices use. Anything else becomes the nearest one.</summary>
@@ -162,7 +166,7 @@ public sealed class MixerState
         // Shortcuts name an input by its id, so deleting or moving another input never changes what they control.
         foreach (var b in Bindings) { FillNulls(b); b.Target = StatePath.ById(this, b.Target); }
         foreach (var b in Buses) { FillNulls(b); if (b.Device.StartsWith("cable:")) (b.Device, b.DeviceLabel) = b.Device == "cable:B1" ? ("mic:B1", "Microphone (Tributary)") : ("", ""); b.Eq.Bands = Fit(b.Eq.Bands, 6, i => EqState.Defaults()[i]); }
-        FillNulls(Fx);
+        FillNulls(Fx); foreach (var p in Pads) FillNulls(p);
         StatePath.ClampAll(this);
     }
     static void FillNulls(object o)

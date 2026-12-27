@@ -90,7 +90,7 @@ main{display:flex;min-height:0;container:desk/size;background:var(--face)}#input
 /* above the fader. Its height follows the room there is, and what doesn't fit stays in the details. */
 .shape{display:flex;flex-direction:column;gap:6px;overflow:hidden;min-height:0;flex:none}#strips .shape{container:shape/size;flex:0 1 var(--shape,76px)}.shape :focus-visible{outline-offset:-2px}
 .chips{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;flex:none}.bus .chips{grid-template-columns:1fr 1fr}.chips button{padding:0;min-height:22px;font-size:12px;color:var(--dim);border-radius:4px;min-width:0}.chips button.on{--top:linear-gradient(#ffffff1a,#fff0);background-color:var(--wash);border-color:var(--now);color:var(--washink)}
-#strips .chips .plain{display:none}
+#strips .chips .plain{display:none}.chips .whole{grid-column:1/-1}
 .knob{display:grid;justify-items:center;gap:0;min-width:0}.dial{position:relative;width:38px;height:35px;cursor:ns-resize;touch-action:none;border-radius:10px}.dial::before{content:"";position:absolute;left:8px;top:8px;width:22px;height:22px;border-radius:50%;background:var(--turned);box-shadow:inset 0 1px #ffffff24,0 1px 3px var(--shade)}.dial svg{position:absolute;inset:0;width:38px;height:38px;fill:none;stroke-width:3.2;stroke-linecap:butt}.dial .t{stroke:var(--edge)}.dial .v{stroke:var(--now)}.dial .dot{fill:var(--text);stroke:var(--desk);stroke-width:1}.dial.rest .dot{fill:var(--dim)}
 .kn{position:absolute;inset:0;display:grid;place-items:center;padding-top:3px;font-size:11px;font-weight:600;letter-spacing:-.02em}.dial.rest .kn{color:var(--dim);font-weight:400}.kn input{width:38px;min-height:20px;padding:0 1px;text-align:center;font-size:11px}
 .kt{font-size:12px;color:var(--dim);line-height:13px}button.kt{background:none;border:0;padding:0 3px;min-height:0;border-radius:3px}button.kt:hover{color:var(--text);background:none;text-decoration:underline;text-underline-offset:2px}
@@ -104,6 +104,8 @@ main{display:flex;min-height:0;container:desk/size;background:var(--face)}#input
 .app1{position:relative;height:22px;flex:none;border-radius:4px;background:var(--well);overflow:hidden;cursor:ew-resize;touch-action:none;box-shadow:var(--sink)}.app1 i{position:absolute;inset:0 auto 0 0;background:var(--off);opacity:.45}.app1.playing i{background:var(--soft);opacity:1}.app1 span{position:absolute;inset:0 7px;line-height:22px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
 .loud{display:flex;align-items:baseline;justify-content:center;gap:4px;white-space:nowrap}.loud b{font-size:15px}.loud span{font-size:11px}
 @container shape (max-height:129px){.xy{display:none}}
+/* A microphone has one button more. Where it can't have a row for it, all share one, and Duck only stays while it is on. */
+@container shape (max-height:214px){.mic .chips{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:auto}.mic .whole{grid-column:auto}:is(.mic .whole span span,.mic .rare:not(.on)){display:none}}
 @container shape (max-height:185px){.shape>:is(.here,.more){display:none}}
 @container shape (min-height:236px){.here{flex-basis:72px}}
 /* One step taller for the controls whenever the fader keeps a good length. */

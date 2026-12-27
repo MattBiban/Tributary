@@ -1,13 +1,13 @@
 'use strict';
 /* The desk: microphones and virtual inputs on the left, mixes on the right. */
-const PROCS = [['denoise', 'Noise', 'Noise removal'], ['gate', 'Gate', 'Gate'], ['eq', 'EQ', 'Equaliser'], ['comp', 'Comp', 'Compressor'], ['limit', 'Limit', 'Limiter'], ['duck', 'Duck', 'Ducking']];
+const PROCS = [['enhance', 'Enhance', 'Enhance voice'], ['denoise', 'Noise', 'Noise removal'], ['gate', 'Gate', 'Gate'], ['eq', 'EQ', 'Equaliser'], ['comp', 'Comp', 'Compressor'], ['limit', 'Limit', 'Limiter'], ['duck', 'Duck', 'Ducking']];
 const KIND_ICON = { device: 'mic', loopback: 'speaker', app: 'screen', soundboard: 'pads', tone: 'wave', noise: 'wave', player: 'music', rest: 'web' };
 const HINTS = { 'Also plays on its own device': 'You hear this twice: directly and through the mixer. Let Windows play into the mixer under Settings, or switch off its A mixes here.', 'You hear this directly': 'It plays straight to the same speakers, so the mixer leaves its own copy out there, and this fader only changes what others hear. To mix it, let Windows play into the mixer under Settings, then restart the app or choose Speakers (Tributary) in it.', 'You don’t hear this app': 'It plays into the mixer, but none of its A mixes is on. Switch on A1 to hear it.', 'You don’t hear these apps': 'They play into the mixer, but none of the A mixes is on here. Switch on A1 to hear them.', 'Windows doesn’t play here yet': 'Switch on “Windows plays into the mixer” under Settings, and every app without its own input arrives here.' };
 /** What fits on a strip. The full sentence is in the tooltip. */
 const SHORT = { 'Waiting for the app to start': 'App not running', 'Virtual mic is not plugged in': 'Not plugged in', 'Switch this mic on in Settings': 'Off in Settings', 'Another mix already uses this mic': 'Already in use', 'Another input already plays the soundboard': 'Already in use', 'Another input already plays files': 'Already in use', 'Another input already has everything else': 'Already in use', 'Also plays on its own device': 'You hear it twice', 'You hear this directly': 'Heard directly', 'You don’t hear this app': 'You don’t hear it', 'You don’t hear these apps': 'You don’t hear them', 'Windows doesn’t play here yet': 'Not used by Windows' };
 /** True when only other people hear an input, or when the faders show one of their mixes. */
 const toOthers = i => { const s = S.strips[i]?.sends; return view > 4 || view < 0 && !!s && !s.slice(0, 5).some(Boolean) && s.slice(5).some(Boolean); };
-const meters = [], tops = {}; let gliding = false, busScope = null, justAdded = false, removed = 0;
+const meters = [], tops = {}; let gliding = false, busScope = null, justAdded = false, removed = 0; const forget = () => { removed = 0; };
 /** Microphones and line inputs sit left of the virtual inputs. An empty input goes by its icon. */
 const isMic = s => s.source.kind === 'device' || s.source.kind === 'none' && !s.color;
 const order = () => [...S.strips.keys()].sort((a, b) => isMic(S.strips[b]) - isMic(S.strips[a]) || a - b);
@@ -106,7 +106,7 @@ function splitter(el) {
 }
 
 /* ---------- what sits above an input's fader ---------- */
-const toneSpec = { ...lin(-12, 12, 0, v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1), .5), snap: .4 }, amount = lin(0, 10, 0, v => v ? v.toFixed(1) : 'Off', .5), wet = lin(0, 1, 0, v => v ? pct(v) : 'Off', .05);
+const toneSpec = { ...lin(-12, 12, 0, v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1), .5), snap: .4 }, amount = lin(0, 10, 0, v => v ? v.toFixed(1) : 'Off', .5), wet = { ...lin(0, 1, 0, v => v ? pct(v) : 'Off', .05), pc: true };
 /** One knob for a whole processing step: 0 switches it off, and higher values move the setting that matters most. */
 const AMOUNT = { denoise: ['amount', v => v / 10, x => x * 10], gate: ['threshold', v => 4.5 * v - 70, x => (x + 70) / 4.5], comp: ['threshold', v => -8 - 3 * v, x => (-8 - x) / 3] };
 function step(p, k) {
@@ -139,13 +139,13 @@ function playing(i) {
   return box;
 }
 function padsHere() { const f = S.pads.map((p, i) => [p, i]).filter(([p]) => p.file); return h('div.here.hits', {}, f.length ? f.map(([p, i]) => h('button', { 'data-pad': i, title: `Play ${p.name}`, onclick: () => send({ c: 'padPlay', i }) }, p.name)) : h('button', { onclick: () => { tab = 'sounds'; raise(true); } }, icon('plus'), 'Add sounds')); }
-function playerHere() { const go = (ic, t, c) => h('button', { title: t, 'aria-label': t, onclick: () => send(c) }, icon(ic)), n = S.player.files[S.player.index]; return h('div.here', {}, h('div.row', {}, go('prev', 'Previous', { c: 'playerStep', by: -1 }), go('play', 'Play or pause', { c: 'playerToggle' }), go('next', 'Next', { c: 'playerStep', by: 1 })), h('p.dim', { title: n || null }, n ? n.split(/[\\/]/).pop().replace(/\.[^.]+$/, '') : 'Add files under Sounds')); }
+function playerHere() { const go = (ic, t, c) => h('button', { title: t, 'aria-label': t, onclick: () => send(c) }, icon(ic)), name = h('p.dim'); watch('player.index', () => { const n = S.player.files[S.player.index]; name.textContent = n ? fileName(n) : 'Add files under Sounds'; name.title = n || ''; }); return h('div.here', {}, h('div.row', {}, go('prev', 'Previous', { c: 'playerStep', by: -1 }), go('play', 'Play or pause', { c: 'playerToggle' }), go('next', 'Next', { c: 'playerStep', by: 1 })), name); }
 
 function strip(s, i) {
   if (s.folded) return slim('strips', i, s.name, icon(CHANNEL_ICONS[s.color]), watch);
   const p = `strips.${i}`, mic = isMic(s), kind = s.source.kind, slot = h('button.slot', { onclick: () => sourceDialog(i) }), note = h('div.note'), into = view >= 0, more = st => () => choose('strips', i, st);
   const sends = s.sends.map((_, b) => toggle((b > 4 ? '.b' : '.a') + (b === view ? '.now' : ''), tags[b][1], `${p}.sends.${b}`, `Send ${s.name} to ${mixName(b)}`));
-  const chips = h('div.chips', {}, PROCS.map(([k, t, long]) => { const b = toggle(['denoise', 'gate', 'comp'].includes(k) ? '.plain' : '', t, `${p}.${k}.on`, `${long} on or off for ${s.name}`); b.addEventListener('click', () => { stage.strips = k; if (opened && tab === 'channel') renderPanel(); }); return b; }));
+  const chips = h('div.chips', {}, PROCS.filter(([k]) => k !== 'enhance' || mic).map(([k, t, long]) => { const b = toggle(k === 'enhance' ? '.whole' : ['denoise', 'gate', 'comp'].includes(k) ? '.plain' : mic && k === 'duck' ? '.rare' : '', k === 'enhance' ? h('span', {}, t, h('span', {}, ' voice')) : t, `${p}.${k}.on`, `${long} on or off for ${s.name}`); b.addEventListener('click', () => { stage.strips = k; if (opened && tab === 'channel') renderPanel(); }); return b; }));
   const T = (n, k) => knob(n, `${p}.tone.${k}`, toneSpec, `${n} of ${s.name}`, watch, more('input')), A = (n, k, long) => knob(n, step(p, k), amount, `${long} on ${s.name}`, watch, more(k));
   const fx = (n, k) => h('div.wet', {}, knob(n, `${p}.${k}`, wet, `${n} on ${s.name}`, watch, more('fx')), toggle('.post', 'Post', `${p}.${k}Post`, `${n} follows the fader of ${s.name}. Off keeps the ${n.toLowerCase()} at full level when the fader is down`));
   const shape = mic ? [h('div.knobs', {}, A('Comp', 'comp', 'Compressor'), A('Gate', 'gate', 'Gate'), A('Noise', 'denoise', 'Noise removal')), colourPad(p, s.name), h('div.knobs.two.more', {}, fx('Reverb', 'reverb'), fx('Echo', 'delay'))]
@@ -190,7 +190,7 @@ function bus(b, i, on) {
 }
 
 /* ---------- adding, deleting, solo, listening ---------- */
-function addInput(mic) { if (S.strips.length >= 16) return toast('16 inputs is the maximum. Delete one first.', true); justAdded = true; send({ c: 'addStrip', color: mic ? 0 : 1 + S.strips.filter(s => !isMic(s)).length % 7, name: mic ? 'Mic' : '' }); }
+function addInput(mic) { if (S.strips.length >= 16) return toast('16 inputs is the maximum. Delete one first.', true); justAdded = true; const add = { c: 'addStrip', color: mic ? 0 : 1 + S.strips.filter(s => !isMic(s)).length % 7, name: mic ? 'Mic' : '' }; send(mic ? asMic(add) : add); }
 function removeInput(i) { const s = S.strips[i]; if (!s) return; removed++; send({ c: 'removeStrip', id: s.id }); toast(`Deleted ${s.name}`, false, ['Undo', undoRemove]); }
 function undoRemove() { if (removed < 1) return; removed--; send({ c: 'restoreStrip' }); }
 /** Marks the inputs that a solo elsewhere is keeping out of the A mixes. */

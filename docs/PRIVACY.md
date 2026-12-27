@@ -6,7 +6,8 @@ Tributary contacts other computers only for this:
 
 | When | Who | What for | Can you avoid it? |
 |---|---|---|---|
-| Once a day | GitHub | To ask for the number of the newest version | Yes, under **Settings > Updates** |
+| Shortly after every start and then once a day, or once an hour while GitHub doesn't answer | GitHub | To ask for the number of the newest version | Yes, under **Settings > Updates** |
+| You press **Look for an update** | GitHub | The same, at once | Don't press it |
 | You press **Update now** | GitHub | To download the new version | Don't press it |
 | You press **Install** under **Tributary in Windows** | GitHub | To download the [usbip-win2](https://github.com/vadimgrn/usbip-win2) driver | Don't press it |
 | The setup runs on a PC without .NET 10 or WebView2 | Microsoft | To download them | Install them yourself first |

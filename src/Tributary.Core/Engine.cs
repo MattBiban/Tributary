@@ -16,7 +16,7 @@ public sealed class StripRt(StripState state)
     public Ramp Windows, Trim, Fader; public readonly Ramp[] Sends = new Ramp[MixerState.BusCount]; public Ramp Rev, Dly, RevPre, DlyPre;
     public float PeakL, PeakR, KeyDb = -120; public volatile int BlockedSends; /* The part of it that is held back because the app is already heard there. */ public int Direct; /* Which recording track this input writes to, wherever it moves meanwhile. */ public volatile int Track = -1;
     /// <summary>How long noise removal holds this input back, and whether this PC is too slow for the one that was chosen.</summary>
-    public float CleanMs => !State.Denoise.On ? 0 : Voice is { DelayMs: > 0 } v ? v.DelayMs : State.Denoise.Kind == DenoiseKind.Light || Slow ? 512 / 48f : 0; public bool Slow => State.Denoise is { On: true, Kind: not DenoiseKind.Light } d && Voice?.TooSlow(d.Kind == DenoiseKind.Best) == true;
+    public float CleanMs => State.Network && !Slow ? Voice?.DelayMs ?? 0 : State.Network || State.Denoise.On ? 512 / 48f : 0; public bool Slow => State.Network && Voice?.TooSlow(State.Best) == true;
     /* The place the open stream records from, for the feedback guard. */ public volatile string Open = ""; /* Captured per app, so before Windows' own volume. */ public volatile bool FromApps;
 }
 
@@ -56,7 +56,7 @@ public sealed class Engine : IDisposable
     }
 
     /// <summary>Gets everything ready that ProcessBlock may not make itself. Control thread only.</summary>
-    public void Prepare() { foreach (var s in Strips) if (s.Voice == null && s.State.Denoise is { On: true, Kind: not DenoiseKind.Light }) { s.Voice = new(); if (!Strips.Contains(s)) s.Voice.Dispose(); } }
+    public void Prepare() { foreach (var s in Strips) if (s.Voice == null && s.State.Network) { s.Voice = new(); if (!Strips.Contains(s)) s.Voice.Dispose(); } }
 
     /// <summary>Gives an input its audio. Returns false when that input was deleted in the meantime, so its stream never stays open unseen.</summary>
     public bool Attach(StripRt s, IAudioSource source) { lock (_gate) { if (!Strips.Contains(s)) return false; s.Source = source; return true; } }
@@ -144,7 +144,7 @@ public sealed class Engine : IDisposable
         Clean(l); Clean(r); s.Windows.Apply(s.FromApps ? WindowsGain : 1, l, r, Block);
         s.Trim.Apply(Db.Raw(p.Trim), l, r, Block);
         if (p.Mono) for (int i = 0; i < Block; i++) l[i] = r[i] = (l[i] + r[i]) * .5f;
-        s.NoCentre.Process(p.NoCentre, l, r, Block); Denoise(s, p.Denoise, l, r);
+        s.NoCentre.Process(p.NoCentre, l, r, Block); Denoise(s, p, l, r);
         if (p.Hpf.On) { if (s.HpfFreq != p.Hpf.Freq) { s.HpfFreq = p.Hpf.Freq; s.Hpf.Set(BandType.HighPass, p.Hpf.Freq, 0, .707); } s.Hpf.Process(l, r, Block); }
         s.Gate.Process(p.Gate, l, r, Block); s.Pitch.Process(p.Pitch, l, r, Block); s.Tone.Process(p.Tone, l, r, Block); s.Eq.Process(p.Eq, l, r, Block);
         s.Deess.Process(p.Deess, l, r, Block); s.Comp.Process(p.Comp, l, r, Block); Saturator.Process(p.Drive, l, r, Block);
@@ -154,10 +154,10 @@ public sealed class Engine : IDisposable
         if (w != 1 || p.Pan != 0) for (int i = 0; i < Block; i++) { float m = (l[i] + r[i]) * .5f, d = (l[i] - r[i]) * .5f * w; l[i] = (m + d) * gl; r[i] = (m - d) * gr; }
         s.KeyDb = Db.FromLin(MathF.Max(Peak(l, 0), Peak(r, 0)));
     }
-    static void Denoise(StripRt s, DenoiseState d, float[] l, float[] r)
+    static void Denoise(StripRt s, StripState p, float[] l, float[] r)
     {
-        bool smart = d.On && d.Kind != DenoiseKind.Light, slow = s.Slow;
-        if (!slow) s.Voice?.Process(smart, d.Kind == DenoiseKind.Best, d.Amount, l, r, Block); s.Denoise.Process(d.On && (!smart || slow), d.Amount, l, r, Block);
+        bool smart = p.Network, slow = s.Slow;
+        if (!slow) s.Voice?.Process(smart, p.Best, p.Quiet, l, r, Block, p.Enhance.On ? p.Enhance.Amount : 0); s.Denoise.Process(smart ? slow : p.Denoise.On, p.Quiet, l, r, Block);
     }
     static float Peak(float[] x, float start) { float m = start; for (int i = 0; i < x.Length; i++) { float a = MathF.Abs(x[i]); if (a > m) m = a; } return m; }
     static void Clean(float[] x) { for (int i = 0; i < x.Length; i++) if (!(MathF.Abs(x[i]) < 64)) x[i] = 0; }

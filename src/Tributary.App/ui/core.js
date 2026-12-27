@@ -3,14 +3,14 @@
 /** What the card or the full page is about, and which of them is open. */
 let sel = { kind: 'strips', i: 0 }, card = false, page = '';
 const stage = { strips: 'eq', buses: 'eq' };
-function put(p, v) { const k = p.split('.'), l = k.pop(), o = k.reduce((o, x) => o?.[x], S); if (o) { o[l] = v; fire(p); if (p === 'settings.dark') theme(); if (/^strips\.\d+\.sends\.|^buses\.\d+\.device$/.test(p)) regroup(); wake(); } }
+function put(p, v) { const k = p.split('.'), l = k.pop(), o = k.reduce((o, x) => o?.[x], S); if (o) { o[l] = v; fire(p); if (p === 'settings.dark') theme(); if (p === 'settings.replay') topbar(); if (/^strips\.\d+\.sends\.|^buses\.\d+\.device$/.test(p)) regroup(); wake(); } }
 /** What to do with each kind of message from the engine. The rest is in base.js. */
 const got = {
   state(m) {
     const id = sel.kind === 'strips' && S?.strips[sel.i]?.id; S = m.state; if (id) { const k = S.strips.findIndex(s => s.id === id); if (k >= 0) sel.i = k; else { sel.i = 0; card = false; if (page === 'channel') page = ''; } }
-    scenes = m.scenes; ownPresets = m.presets; tags = m.tags; recFolder = m.recordFolder; theme(); render(); if (!S.settings.setupDone && devices.length) setup();
+    took(m); theme(); render(); if (!S.settings.setupDone && devices.length) setup();
   },
-  patch(m) { put(m.path, m.value); if (/^settings\.(record|midi|volume|start|replay)/.test(m.path) && page === 'settings' && !busy() || /^player\./.test(m.path) && page === 'sounds') renderPage(); if (/^settings\.(listen|replay$)/.test(m.path)) topbar(); if (/^strips\.\d+\.(source\.kind|color)$/.test(m.path)) redraw(); },
+  patch(m) { put(m.path, m.value); if (/^settings\.(record|midi|volume|start|replay)/.test(m.path) && page === 'settings' && !busy() || /^player\./.test(m.path) && page === 'sounds') renderPage(); if (/^settings\.listen/.test(m.path)) topbar(); if (/^strips\.\d+\.(source\.kind|color)$|^buses\.\d+\.device$/.test(m.path)) redraw(); },
   devices(m) { devices = m.devices; fire('apps'); if (S && !S.settings.setupDone) setup(); else if (S && !busy()) { renderPage(); renderCard(); } },
   status(m) { const was = JSON.stringify(status.virtual); status = m; fire('status'); showUpdate(); wake(); if (was !== JSON.stringify(m.virtual)) { if (S && page === 'settings' && !busy()) renderPage(); if ($('#dlg').open && $('#dlg').dataset.setup) setup(true); } }
 };

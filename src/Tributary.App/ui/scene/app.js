@@ -3,8 +3,6 @@
 $('#sceneMenu').addEventListener('beforetoggle', e => { if (e.newState === 'open' && S) sceneMenu(); });
 $('#rec').onclick = () => send({ c: 'record' });
 $('#replay').onclick = () => S.settings.replay ? send({ c: 'replaySave' }) : (set('settings.replay', true), toast('Now keeping the last 60 seconds. Press this again to save them.'));
-$('#dlg').addEventListener('close', () => { appsCb = null; delete $('#dlg').dataset.setup; });
-$('#dlg').addEventListener('pointerdown', e => { if (e.target === e.currentTarget && S.settings.setupDone) closeDlg(); });
 addEventListener('keydown', e => {
   if (S && e.ctrlKey && e.key.toLowerCase() === 'z' && removed && !e.target.closest?.('input')) { e.preventDefault(); return undoRemove(); }
   if (S && e.ctrlKey && e.shiftKey && /^Arrow(Left|Right)$/.test(e.key) && !$('#dlg').open && !e.target.closest?.('input,select')) { e.preventDefault(); return place(sel.kind, sel.i, e.key === 'ArrowLeft' ? -1 : 1); }

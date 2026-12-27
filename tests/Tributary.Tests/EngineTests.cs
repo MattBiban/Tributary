@@ -166,9 +166,20 @@ public class EngineTests
     {
         var (e, s, _) = Make(16);
         foreach (var x in s.Strips) { x.Denoise.On = x.Hpf.On = x.Gate.On = x.Comp.On = x.Deess.On = x.Eq.On = x.Duck.On = true; x.Duck.Key = s.Strips[0].Id; x.Tone = new() { Bass = 3, Mid = -2, Treble = 4 }; x.Depth = .5f; x.NoCentre = true; x.Pitch = 3; x.Drive = .5f; x.Limit.On = true; x.Reverb = x.Delay = .5f; Array.Fill(x.Sends, true); foreach (var b in x.Eq.Bands) b.Gain = 3; x.Denoise.Kind = DenoiseKind.Light; }
-        s.Strips[0].Denoise.Kind = DenoiseKind.Best; s.Strips[1].Denoise.Kind = DenoiseKind.Quick; e.Prepare(); while (e.Strips[0].Voice?.Idle != true || e.Strips[1].Voice?.Idle != true) Thread.Sleep(5); Assert.Null(e.Strips[2].Voice);
+        s.Strips[0].Denoise.Kind = DenoiseKind.Best; s.Strips[1].Denoise.Kind = DenoiseKind.Quick; e.Prepare(); while (e.Strips[0].Voice?.Idle != true || e.Strips[1].Voice?.Idle != true) Thread.Sleep(5); Assert.Null(e.Strips[2].Voice); s.Strips[0].Enhance.On = true;
         foreach (var b in s.Buses) { b.Eq.On = b.Comp.On = true; b.DelayMs = 100; foreach (var x in b.Eq.Bands) x.Gain = 2; }
         s.Settings.Listen = 6; Go(e, 3000); long a = GC.GetAllocatedBytesForCurrentThread(); Go(e, 2000); Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - a); Assert.True(e.CpuLoad < .6, $"load {e.CpuLoad:P0}");
+    }
+    [Fact]
+    public void EnhanceVoiceBringsItsOwnNoiseRemoval()
+    {
+        var (e, s, _) = Make(5); var x = s.Strips; foreach (var i in new[] { 0, 1, 2 }) x[i].Enhance.On = true;
+        x[1].Denoise.On = true; x[1].Denoise.Kind = DenoiseKind.Light; x[2].Denoise.Kind = DenoiseKind.Quick; x[3].Denoise.On = true; x[3].Denoise.Kind = DenoiseKind.Light;
+        e.Prepare(); Assert.Null(e.Strips[3].Voice); Assert.Null(e.Strips[4].Voice); for (int i = 0; i < 100; i++) { while (e.Strips.Any(z => z.Voice?.Idle == false)) Thread.Sleep(1); Go(e, 1); }
+        // Best holds a voice back for 65 ms, Quick for 25 ms. Who chose Light wants little delay, and gets Quick.
+        Assert.Equal(65, e.Strips[0].CleanMs, .01); Assert.Equal(25, e.Strips[1].CleanMs, .01); Assert.Equal(25, e.Strips[2].CleanMs, .01); Assert.InRange(e.Strips[3].CleanMs, 10, 11); Assert.Equal(0, e.Strips[4].CleanMs);
+        // A microphone that a network looks after comes as it is, without Windows cleaning it first.
+        Assert.Equal([true, true, true, false, false], x.Select(z => z.WantsRaw)); x[0].Denoise.Raw = false; Assert.False(x[0].WantsRaw);
     }
     [Fact]
     public void FeedbackLoopsAreBlocked()
@@ -243,6 +254,86 @@ public class EngineTests
         using (var c = new Controller(dir)) Assert.Equal(12, c.State.Strips[0].Gain); Directory.Delete(dir, true);
     }
     [Fact] public void KeyParsing() { Assert.Equal((77, 3), Bindings.ParseKey("Ctrl+Alt+KeyM")); Assert.Equal((124, 0), Bindings.ParseKey("F13")); Assert.Null(Bindings.ParseKey("Ctrl")); Assert.Null(Bindings.ParseKey("Bogus")); }
+    [Fact]
+    public void AShortcutIsTheKeyThatWasPressed()
+    {
+        // The browser names a key by its place on a US keyboard. On a German one, Z and Y have changed places.
+        int German(int scan) => scan switch { 0x15 => 'Z', 0x2C => 'Y', _ => 0 }; Assert.Equal((90, 1), Bindings.ParseKey("Ctrl+KeyY", German)); Assert.Equal((89, 0), Bindings.ParseKey("KeyZ", German)); Assert.Equal((77, 0), Bindings.ParseKey("KeyM", German)); Assert.Equal((112, 0), Bindings.ParseKey("F1", German));
+        foreach (var (name, vk) in new[] { ("NumpadEnter", 13), ("NumLock", 144), ("MediaPlayPause", 179), ("MediaTrackNext", 176) }) Assert.Equal((vk, 0), Bindings.ParseKey(name));
+        var dir = Directory.CreateTempSubdirectory("tributary-test").FullName;
+        using (var c = new Controller(dir))
+        {
+            string? Bind(string t) => c.Execute(V(new { c = "bindAdd", trigger = t, action = "toggle", target = "strips.0.mute", label = "x" }));
+            Assert.Contains("error", Bind("key:Ctrl+LaunchApp9")); Assert.Empty(c.State.Bindings); Assert.Null(Bind("key:Ctrl+KeyM")); Assert.Null(Bind("cc:1:7")); Assert.Equal(2, c.State.Bindings.Count);
+        }
+        Directory.Delete(dir, true);
+    }
+    [Fact]
+    public void TheNameOfTheSceneFollowsTheMix()
+    {
+        var dir = Directory.CreateTempSubdirectory("tributary-test").FullName;
+        using (var c = new Controller(dir))
+        {
+            void X(object o) => Assert.DoesNotContain("error", c.Execute(V(o)) ?? ""); (string, int) Now() { var s = V(JsonDocument.Parse(c.StateJson()).RootElement); return (s.GetProperty("scene").GetString()!, s.GetProperty("mix").GetInt32()); }
+            Assert.Equal(("", 0), Now()); X(new { c = "sceneSave", name = " Call " }); Assert.Equal(("Call", 0), Now()); X(new { c = "sceneSave", name = "Stream" }); Assert.Equal(("Stream", 0), Now());
+            // By a shortcut, so not from the window.
+            c.Bindings.Fire(new BindingState { Action = "scene", Target = "Call" }, true, 0); Assert.Equal(("Call", 1), Now()); X(new { c = "sceneUndo" }); Assert.Equal(("Stream", 2), Now());
+            Assert.Contains("error", c.Execute(V(new { c = "sceneLoad", name = "Nothing" }))); Assert.Equal(("Stream", 2), Now()); X(new { c = "sceneDelete", name = "Call" }); Assert.Equal(("Stream", 2), Now()); X(new { c = "sceneDelete", name = "Stream" }); Assert.Equal(("", 2), Now());
+            X(new { c = "sceneLoad", name = "Default" }); Assert.Equal(("Default", 3), Now());
+        }
+        Directory.Delete(dir, true);
+    }
+    [Fact]
+    public void SetupFindsTheMicrophone()
+    {
+        var dir = Directory.CreateTempSubdirectory("tributary-test").FullName;
+        using (var c = new Controller(dir))
+        {
+            void X(string mic) => Assert.DoesNotContain("error", c.Execute(V(new { c = "setup", listen = "", mic, everything = false })) ?? ""); var s = c.State.Strips; string[] Kinds() => [.. c.State.Strips.Select(x => $"{x.Source.Kind} {x.Source.Id}".Trim())];
+            // Whatever comes first stays what it is.
+            c.Execute(V(new { c = "moveStrip", id = s[0].Id, by = 2 })); var was = Kinds(); X("one"); Assert.Equal("Mic", s[2].Name); was[2] = "Device one"; Assert.Equal(was, Kinds()); X("two"); was[2] = "Device two"; Assert.Equal(was, Kinds()); X(""); Assert.Equal(was, Kinds());
+            // Without one, a new input for others to hear.
+            c.Execute(V(new { c = "removeStrip", id = s[2].Id })); int n = c.State.Strips.Count; X("three"); Assert.Equal(n + 1, c.State.Strips.Count); var mic = c.State.Strips[^1]; Assert.Equal((SourceKind.Device, "three", false, true, 0), (mic.Source.Kind, mic.Source.Id, mic.Sends[0], mic.Sends[5], mic.Color)); Assert.Equal(n + 1, c.Engine.Strips.Length);
+        }
+        Directory.Delete(dir, true);
+    }
+    [Fact]
+    public void AFullDiskNeverStopsTheGoodbye()
+    {
+        // A folder where the new file should go: as good as a full disk or a file that is held open.
+        var dir = Directory.CreateTempSubdirectory("tributary-test").FullName; Directory.CreateDirectory(Path.Combine(dir, "state.json.tmp")); var c = new Controller(dir); c.Hub.Start(0);
+        c.Set("strips.0.gain", -7); Assert.ThrowsAny<Exception>(c.Save); c.Dispose(); Assert.False(c.Hub.Running); Directory.Delete(dir, true);
+    }
+    [Fact]
+    public void TheSameTroubleIsToldOnce()
+    {
+        var dir = Directory.CreateTempSubdirectory("tributary-test").FullName; Directory.CreateDirectory(Path.Combine(dir, "state.json.tmp")); int told = 0;
+        using (var c = new Controller(dir)) { c.State.Strips.RemoveAll(s => s.Source.Kind == SourceKind.Rest); c.Engine.Apply(c.State); c.Broadcast += (m, _) => { if (m.Contains("\"error\"") && m.StartsWith("{\"t\":\"error\"")) Interlocked.Increment(ref told); }; c.Start(); c.Set("strips.0.gain", -7); Thread.Sleep(3500); Assert.Equal(1, told); }
+        Directory.Delete(dir, true);
+    }
+    [Fact]
+    public void AnOutputThatIsGoneSaysSo()
+    {
+        // Straight to a device that was unplugged a moment ago. The other outputs have to open all the same.
+        var (e, _, _) = Make(1); using var r = new RenderStream(e, $"{{0.0.0.00000000}}.{{{Guid.NewGuid()}}}", true, 48000); Assert.True(r.Faulted); Assert.NotEqual("", r.Error);
+    }
+    [Fact]
+    public void NothingIsCapturedForAnInputThatIsGone() { var r = new RestStream(); r.Dispose(); r.Track(new HashSet<int> { Environment.ProcessId }, true); Assert.Equal(0, r.LatencyMs); r.Dispose(); }
+    [Fact]
+    public void AReplayStartsWithTheOldestSound()
+    {
+        var dir = Directory.CreateTempSubdirectory("tributary-test").FullName; using var rec = new Recorder(); rec.SetReplay(true, 0); int at = 0; bool stop = false; var l = new float[Engine.Block];
+        void Push() { Array.Fill(l, ++at * 1e-5f); rec.PushBus(0, l, l); } for (int i = 0; i < 25000; i++) Push();
+        // The mixer goes on while the file is written.
+        var t = new Thread(() => { while (!Volatile.Read(ref stop)) { Push(); Thread.SpinWait(20000); } }); t.Start(); Thread.Sleep(20); var f = rec.SaveReplay(dir); Volatile.Write(ref stop, true); t.Join();
+        using (var w = new NAudio.Wave.WaveFileReader(f)) { Assert.InRange(w.TotalTime.TotalSeconds, 59, 60); float last = 0; for (float[] x; (x = w.ReadNextSampleFrame()) != null; last = x[0]) Assert.True(x[0] >= last, $"{x[0]} after {last}"); }
+        Directory.Delete(dir, true);
+    }
+    [Fact]
+    public void AVeryLongNameStillRecords()
+    {
+        var dir = Directory.CreateTempSubdirectory("tributary-test").FullName; var (e, _, _) = Make(1); e.Record(dir, [(0, "A"), (1, new string('x', 900))], []); Assert.True(e.Recorder.Active); e.Recorder.Stop(); Assert.Equal(2, Directory.GetFiles(dir, "*.wav", SearchOption.AllDirectories).Length); Directory.Delete(dir, true);
+    }
     [Fact]
     public void RecordingAndReplayAreValidWav()
     {

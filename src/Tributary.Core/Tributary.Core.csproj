@@ -1,1 +1,2 @@
-<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="NAudio" Version="2.2.1" /><EmbeddedResource Include="Dsp/voice.bin" LogicalName="voice" /></ItemGroup></Project>
+<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>
+    <InternalsVisibleTo Include="Tributary.Tests" /><PackageReference Include="NAudio" Version="2.2.1" /><EmbeddedResource Include="Dsp/voice.bin" LogicalName="voice" /></ItemGroup></Project>

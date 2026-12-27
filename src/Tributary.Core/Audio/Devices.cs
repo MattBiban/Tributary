@@ -36,10 +36,10 @@ public sealed class DeviceManager(Engine engine)
         foreach (var d in list) if (d is { IsDefault: true, Own: "" }) if (d.IsInput) set.LastInput = d.Id; else set.LastOutput = d.Id;
         bool changed = !list.SequenceEqual(Devices); Devices = list;
         // Captures of apps show up as sound on a device too, in our own name.
-        _outside.Clear(); if (engine.Strips.Any(s => s.State.Source.Kind == SourceKind.App)) foreach (var d in list) if (d is { IsInput: false, Own: "" }) _outside[d.Id] = WindowsAudio.PlayingTo(d.Id, true);
+        var outside = new Dictionary<string, HashSet<int>>(); if (engine.Strips.Any(s => s.State.Source.Kind == SourceKind.App)) foreach (var d in list) if (d is { IsInput: false, Own: "" }) outside[d.Id] = WindowsAudio.PlayingTo(d.Id, true); _outside = outside;
         return changed;
     }
-    /* Per real device, the processes playing there, so past the mixer. And per app the device it played on last, so nothing flips when it pauses. */ readonly Dictionary<string, HashSet<int>> _outside = []; readonly Dictionary<string, string> _direct = new(StringComparer.OrdinalIgnoreCase);
+    /* Per real device, the processes playing there, so past the mixer. And per app the device it played on last, so nothing flips when it pauses. */ volatile Dictionary<string, HashSet<int>> _outside = []; readonly Dictionary<string, string> _direct = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>The A mixes that play to the device where an app is already heard directly. They leave their copy out, or it would sound twice.</summary>
     public static int DirectMask(string on, string[] to) { int m = 0; if (on != "") for (int b = 0; b < 5; b++) if (to[b] == on) m |= 1 << b; return m; }
 
@@ -88,7 +88,7 @@ public sealed class DeviceManager(Engine engine)
             }
             engine.WindowsGain = _own == null || !d!.IsDefault ? 1 : _own.AudioEndpointVolume.Mute || _own.AudioEndpointVolume.MasterVolumeLevelScalar == 0 ? 0 : Db.Raw(Math.Min(0, _own.AudioEndpointVolume.MasterVolumeLevel));
         }
-        catch (COMException) { _own = null; _ownId = ""; engine.WindowsGain = 1; }
+        catch (COMException) { try { _own?.Dispose(); } catch (COMException) { } _own = null; _ownId = ""; engine.WindowsGain = 1; }
         foreach (var b in engine.Buses) (b.Sink as RenderStream)?.Follow();
     }
 
@@ -101,7 +101,7 @@ public sealed class DeviceManager(Engine engine)
         var roots = strips.Where(s => s.State.Source is { Kind: SourceKind.App, Id: not "" }).Select(s => s.State.Source.Id).Distinct(StringComparer.OrdinalIgnoreCase).ToDictionary(n => n, n => AppTree.Root(procs, n), StringComparer.OrdinalIgnoreCase);
 
         // Everything that changes closes first, then the guard runs, and only then does anything open. That way no loop gets even one block of audio.
-        var ins = new (bool redo, string key, string id, int pid)[strips.Length];
+        var ins = new (bool redo, string key, string id, int pid, SourceKind kind, string from)[strips.Length];
         var inside = own == null ? [] : WindowsAudio.PlayingTo(own.Id, true);
         string[] to = [.. engine.Buses.Select(b => Resolve(b.State.Device, false))];
         for (int i = 0; i < strips.Length; i++)
@@ -127,11 +127,11 @@ public sealed class DeviceManager(Engine engine)
                 SourceKind.Rest => own == null ? "" : !own.IsDefault ? "Windows doesn’t play here yet" : heard ? "" : "You don’t hear these apps",
                 _ => ""
             };
-            if (src.Kind is SourceKind.Device or SourceKind.Loopback && id == "") key = ""; else if (quick && src.Kind is SourceKind.Device or SourceKind.Loopback or SourceKind.App && key != "") key += "!"; bool raw = src.Kind == SourceKind.Device && key != "" && s.State.Denoise.WantsRaw; if (raw) key += "~";
+            if (src.Kind is SourceKind.Device or SourceKind.Loopback && id == "") key = ""; else if (quick && src.Kind is SourceKind.Device or SourceKind.Loopback or SourceKind.App && key != "") key += "!"; bool raw = src.Kind == SourceKind.Device && key != "" && s.State.WantsRaw; if (raw) key += "~";
             _src.TryGetValue(s, out var cur); bool fault = s.Source?.Faulted == true, same = cur.key == key; if (fault) s.SourceError = s.Source!.Error;
             bool keep = same && (fault ? now < cur.retry : !restart && (s.Source != null || key == "" || now < cur.retry));
             if (keep && !fault && pid == 0 && src.Kind == SourceKind.App && id != "") s.SourceError = "Waiting for the app to start";
-            ins[i] = (!keep, key, id, pid); if (keep) continue;
+            ins[i] = (!keep, key, id, pid, src.Kind, From(src)); if (keep) continue;
             var old = s.Source; s.Source = null; s.Open = ""; old?.Dispose(); _src[s] = (key, now + 3000); s.SourceError = "";
         }
         foreach (var k in _src.Keys.Where(k => !engine.Strips.Contains(k)).ToList()) _src.Remove(k);
@@ -148,13 +148,14 @@ public sealed class DeviceManager(Engine engine)
 
         for (int i = 0; i < strips.Length; i++)
         {
-            var (redo, key, id, pid) = ins[i]; var s = strips[i]; var kind = s.State.Source.Kind; if (!redo) continue;
+            // As it was above, and not as it is now: the user may have picked something else since, which the next turn opens.
+            var (redo, key, id, pid, kind, from) = ins[i]; var s = strips[i]; if (!redo) continue;
             if (kind == SourceKind.App && id != "" && pid == 0) { s.SourceError = "Waiting for the app to start"; continue; }
             if (key == "") continue; bool device = key[0] is 'd' or 'l' && kind is SourceKind.Device or SourceKind.Loopback;
             if (device && !Devices.Any(d => d.Id == id)) { s.SourceError = "Device not connected"; continue; }
             if (kind == SourceKind.Soundboard && Taken<Soundboard>(s)) { s.SourceError = "Another input already plays the soundboard"; continue; }
             if (kind == SourceKind.Player && Taken<Player>(s)) { s.SourceError = "Another input already plays files"; continue; }
-            if (kind == SourceKind.Rest && strips.First(x => x.State.Source.Kind == SourceKind.Rest) != s) { s.SourceError = "Another input already has everything else"; continue; }
+            if (kind == SourceKind.Rest && Array.FindIndex(ins, x => x.kind == SourceKind.Rest) != i) { s.SourceError = "Another input already has everything else"; continue; }
             IAudioSource made = kind switch
             {
                 SourceKind.Soundboard => engine.Soundboard, SourceKind.Player => engine.Player, SourceKind.Tone => new ToneSource(false), SourceKind.Noise => new ToneSource(true),
@@ -162,7 +163,7 @@ public sealed class DeviceManager(Engine engine)
             };
             // Captured per app means captured before Windows' volume. A whole device already has it in.
             s.FromApps = made is RestStream || kind == SourceKind.App;
-            if (made.Faulted) { s.SourceError = made.Error; made.Dispose(); } else if (!engine.Attach(s, made)) made.Dispose(); else s.Open = From(s.State.Source);
+            if (made.Faulted) { s.SourceError = made.Error; made.Dispose(); } else if (!engine.Attach(s, made)) made.Dispose(); else s.Open = from;
         }
         foreach (var s in strips) if (s.Source is RestStream all) all.Track(AppTree.Rest(procs, WindowsAudio.PlayingTo(own?.Id ?? Heard("default")), roots.Values, Environment.ProcessId), quick);
         for (int i = 0; i < outs.Length; i++)

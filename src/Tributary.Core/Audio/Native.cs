@@ -139,8 +139,9 @@ static class Client
 
     public static IAudioClient ForDevice(string id)
     {
-        var en = (IMMDeviceEnumerator)Native.NewEnumerator(); Native.Check(en.GetDevice(id, out var dev), "Can't open device");
-        Native.Check(dev.Activate(IidClient, 23, 0, out var o), "Can't open device"); return (IAudioClient)o;
+        var en = (IMMDeviceEnumerator)Native.NewEnumerator(); IMMDevice? dev = null;
+        try { Native.Check(en.GetDevice(id, out dev), "Can't open device"); Native.Check(dev.Activate(IidClient, 23, 0, out var o), "Can't open device"); return (IAudioClient)o; }
+        finally { if (dev != null) Marshal.ReleaseComObject(dev); Marshal.ReleaseComObject(en); }
     }
     /// <summary>Asks for the sound as it comes, without the noise removal and other effects of Windows and the driver. Before the stream starts.</summary>
     public static unsafe bool Raw(IAudioClient c) { int* p = stackalloc int[4]; p[0] = 16; p[1] = p[2] = 0; p[3] = 1; return c is IAudioClient3 c3 && c3.SetClientProperties((IntPtr)p) >= 0; }

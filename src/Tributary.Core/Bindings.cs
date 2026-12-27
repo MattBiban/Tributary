@@ -7,33 +7,41 @@ namespace Tributary;
 public sealed class Bindings(Controller ctl) : IDisposable
 {
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
-    static readonly Dictionary<string, int> Named = new() { ["Space"] = 32, ["Enter"] = 13, ["Tab"] = 9, ["Backspace"] = 8, ["Insert"] = 45, ["Delete"] = 46, ["Home"] = 36, ["End"] = 35, ["PageUp"] = 33, ["PageDown"] = 34, ["ArrowLeft"] = 37, ["ArrowUp"] = 38, ["ArrowRight"] = 39, ["ArrowDown"] = 40, ["Pause"] = 19, ["ScrollLock"] = 145, ["CapsLock"] = 20, ["NumpadMultiply"] = 106, ["NumpadAdd"] = 107, ["NumpadSubtract"] = 109, ["NumpadDecimal"] = 110, ["NumpadDivide"] = 111, ["Semicolon"] = 186, ["Equal"] = 187, ["Comma"] = 188, ["Minus"] = 189, ["Period"] = 190, ["Slash"] = 191, ["Backquote"] = 192, ["BracketLeft"] = 219, ["Backslash"] = 220, ["BracketRight"] = 221, ["Quote"] = 222, ["IntlBackslash"] = 226, ["Mouse4"] = 5, ["Mouse5"] = 6 };
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, IntPtr process);
+    [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint thread);
+    [DllImport("user32.dll")] static extern uint MapVirtualKeyExW(uint code, uint type, IntPtr layout);
+    static readonly Dictionary<string, int> Named = new() { ["Space"] = 32, ["Enter"] = 13, ["Tab"] = 9, ["Backspace"] = 8, ["Insert"] = 45, ["Delete"] = 46, ["Home"] = 36, ["End"] = 35, ["PageUp"] = 33, ["PageDown"] = 34, ["ArrowLeft"] = 37, ["ArrowUp"] = 38, ["ArrowRight"] = 39, ["ArrowDown"] = 40, ["Pause"] = 19, ["ScrollLock"] = 145, ["CapsLock"] = 20, ["NumpadMultiply"] = 106, ["NumpadAdd"] = 107, ["NumpadSubtract"] = 109, ["NumpadDecimal"] = 110, ["NumpadDivide"] = 111, ["Semicolon"] = 186, ["Equal"] = 187, ["Comma"] = 188, ["Minus"] = 189, ["Period"] = 190, ["Slash"] = 191, ["Backquote"] = 192, ["BracketLeft"] = 219, ["Backslash"] = 220, ["BracketRight"] = 221, ["Quote"] = 222, ["IntlBackslash"] = 226, ["IntlRo"] = 193, ["NumpadEnter"] = 13, ["NumLock"] = 144, ["PrintScreen"] = 44, ["ContextMenu"] = 93, ["AudioVolumeMute"] = 173, ["AudioVolumeDown"] = 174, ["AudioVolumeUp"] = 175, ["MediaTrackNext"] = 176, ["MediaTrackPrevious"] = 177, ["MediaStop"] = 178, ["MediaPlayPause"] = 179, ["Mouse4"] = 5, ["Mouse5"] = 6 };
     readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _held = new(); readonly List<MidiIn> _midi = []; Thread? _t; volatile bool _stop; public string[] MidiNames = []; public volatile Action<string>? Learn; string? _midiSeen;
 
+    /* The keys that change with the keyboard's language, in the order of their scan codes from 2 on. */
+    const string Places = "1234567890-=  QWERTYUIOP[]  ASDFGHJKL;'` \\ZXCVBNM,./"; static readonly Dictionary<string, char> Signs = new() { ["Minus"] = '-', ["Equal"] = '=', ["BracketLeft"] = '[', ["BracketRight"] = ']', ["Semicolon"] = ';', ["Quote"] = '\'', ["Backquote"] = '`', ["Backslash"] = '\\', ["Comma"] = ',', ["Period"] = '.', ["Slash"] = '/' };
     /// <summary>Parses "Ctrl+Alt+KeyM" (browser key codes) to a virtual key and modifier bits: 1 Ctrl, 2 Alt, 4 Shift.</summary>
-    public static (int vk, int mods)? ParseKey(string s)
+    /// <param name="key">What the keyboard in use has at a scan code, or 0. The browser names a key by its place on a US keyboard, but Windows looks for the letter.</param>
+    public static (int vk, int mods)? ParseKey(string s, Func<int, int>? key = null)
     {
-        int mods = 0, vk = 0;
+        int mods = 0, vk = 0; char place = '\0';
         foreach (var p in s.Split('+'))
             if (p == "Ctrl") mods |= 1; else if (p == "Alt") mods |= 2; else if (p == "Shift") mods |= 4;
-            else if (p.Length == 4 && p.StartsWith("Key")) vk = p[3]; else if (p.Length == 6 && p.StartsWith("Digit")) vk = p[5];
+            else if (p.Length == 4 && p.StartsWith("Key")) vk = place = p[3]; else if (p.Length == 6 && p.StartsWith("Digit")) vk = place = p[5];
             else if (p.Length == 7 && p.StartsWith("Numpad") && char.IsDigit(p[6])) vk = 96 + p[6] - '0';
             else if (p.Length is 2 or 3 && p[0] == 'F' && int.TryParse(p[1..], out int f) && f is >= 1 and <= 24) vk = 111 + f;
-            else if (Named.TryGetValue(p, out int n)) vk = n; else return null;
+            else if (Named.TryGetValue(p, out int n)) { vk = n; place = Signs.GetValueOrDefault(p); } else return null;
+        if (key != null && place > ' ' && Places.IndexOf(place) is >= 0 and var at && key(at + 2) is > 0 and var here) vk = here;
         return vk == 0 ? null : (vk, mods);
     }
     public void Start()
     {
         _t = new Thread(() =>
         {
-            long midi = 0, last = Environment.TickCount64; bool Down(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
+            long midi = 0, look = 0, last = Environment.TickCount64; IntPtr layout = 0; bool Down(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0; int Here(int scan) => (int)MapVirtualKeyExW((uint)scan, 3, layout);
             while (!_stop)
             {
                 long time = Environment.TickCount64; if (time - last > 5000) { _midiSeen = null; midi = 0; /* The PC was asleep, and MIDI ports don't survive that. */ } last = time; if (time >= midi) { midi = time + 2000; OpenMidi(); } VolumeKeys();
-                int mods = -1;
+                int mods = -1; if (time >= look) { look = time + 500; layout = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), 0)); /* Every app can have its own. */ }
                 foreach (var b in ctl.State.Bindings)
                 {
-                    if (!b.Trigger.StartsWith("key:") || ParseKey(b.Trigger[4..]) is not { } k) continue;
+                    if (!b.Trigger.StartsWith("key:") || ParseKey(b.Trigger[4..], Here) is not { } k) continue;
                     if (mods < 0) mods = (Down(17) ? 1 : 0) | (Down(18) ? 2 : 0) | (Down(16) ? 4 : 0);
                     // A held key stays held even if a modifier is released first; games also add modifiers mid-press.
                     // Macro pads can press and release between two looks. The lowest bit says a press happened since the last one.

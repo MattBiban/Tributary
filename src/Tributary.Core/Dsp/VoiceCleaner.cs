@@ -16,7 +16,7 @@ public sealed class VoiceCleaner : IDisposable
 
     // ---- Shared by both threads. Positions count samples since the start and only grow; each has one writer.
     readonly float[] _mid = new float[Ring], _side = new float[Ring], _outL = new float[Ring], _outR = new float[Ring]; readonly AutoResetEvent _go = new(false); readonly Thread _thread; volatile bool _stop, _warm;
-    long _written, _done, _start; int _epoch; volatile bool _best; volatile float _amount;
+    long _written, _done, _start; int _epoch; volatile bool _best; volatile float _amount, _studio;
     // ---- The mixer's side.
     long _at; int _margin; bool _live, _slow, _slowBest; float _wet, _ll, _lr, _score;
     /// <summary>How long the voice is held back.</summary>
@@ -31,10 +31,11 @@ public sealed class VoiceCleaner : IDisposable
     public VoiceCleaner() { _thread = new Thread(Work) { IsBackground = true, Name = "Noise removal" }; _thread.Start(); }
 
     /// <param name="on">Whether this cleaner is wanted at all. Switching takes one block, so it doesn't click.</param>
-    public void Process(bool on, bool best, float amount, float[] l, float[] r, int n)
+    /// <param name="studio">How much <see cref="Studio"/> works on the voice that is left.</param>
+    public void Process(bool on, bool best, float amount, float[] l, float[] r, int n, float studio = 0)
     {
         if (!on) { _slow = false; if (!_live) return; } else if (!_warm) return; else if (!_live || best != _best) Begin(best);
-        _amount = amount; int m = Ring - 1; for (int i = 0; i < n; i++) { int k = (int)(_at + i) & m; _mid[k] = (l[i] + r[i]) * .5f; _side[k] = (l[i] - r[i]) * .5f; }
+        _amount = amount; _studio = studio; int m = Ring - 1; for (int i = 0; i < n; i++) { int k = (int)(_at + i) & m; _mid[k] = (l[i] + r[i]) * .5f; _side[k] = (l[i] - r[i]) * .5f; }
         long from = _at - Hop - _margin; bool full = _at / Hop != (_at + n) / Hop; _at += n; Volatile.Write(ref _written, _at); if (full) _go.Set();
         // Until the first cleaned sound is there, the sound passes as it is.
         if (from < _start + Hop * (_best ? Ahead + 1 : 1)) { if (!on) _live = false; return; }
@@ -53,27 +54,27 @@ public sealed class VoiceCleaner : IDisposable
     void Begin(bool best) { _best = best; _live = true; _wet = _ll = _lr = _score = 0; _margin = Hop / 2; Volatile.Write(ref _start, (_at + Hop - 1) / Hop * Hop); Volatile.Write(ref _epoch, _epoch + 1); }
 
     // ---- The network's side.
-    VoiceNetwork _net = null!; readonly Spectrum _dft = new(); readonly float[] _re = new float[Size], _im = new float[Size], _olaM = new float[Size], _olaS = new float[Size], _lastM = new float[Hop], _lastS = new float[Hop], _newM = new float[Hop], _newS = new float[Hop], _sumR = new float[Bins], _sumI = new float[Bins];
+    VoiceNetwork _net = null!; Studio _desk = null!; readonly Spectrum _dft = new(); readonly float[] _re = new float[Size], _im = new float[Size], _olaM = new float[Size], _olaS = new float[Size], _lastM = new float[Hop], _lastS = new float[Hop], _newM = new float[Hop], _newS = new float[Hop], _sumR = new float[Bins], _sumI = new float[Bins];
     readonly float[][] _mr = Five(Bins), _mi = Five(Bins), _sr = Five(Bins), _si = Five(Bins), _pr = Five(Bins), _pi = Five(Bins), _co = Five(Low * Order * 2); int _t, _quiet;
     static float[][] Five(int n) => [new float[n], new float[n], new float[n], new float[n], new float[n]];
     void Work()
     {
-        _net = new(); int mine = 0; long pos = 0;
+        _net = new(); _desk = new(); int mine = 0; long pos = 0;
         // The first runs also compile the code, which takes far longer than a frame may.
-        for (int i = 0; i < 4; i++) { _newM[i] = .01f; Frame(true, .5f); } Clear(); _warm = true; var mm = Native.ProAudio();
+        for (int i = 0; i < 4; i++) { _newM[i] = .01f; Frame(true, .5f, .5f); } Clear(); _desk.Forget(); _warm = true; var mm = Native.ProAudio();
         while (true)
         {
             _go.WaitOne(); if (_stop) break;
             while (!_stop)
             {
-                int epoch = Volatile.Read(ref _epoch); if (epoch != mine) { mine = epoch; pos = Volatile.Read(ref _start); Clear(); }
+                int epoch = Volatile.Read(ref _epoch); if (epoch != mine) { mine = epoch; pos = Volatile.Read(ref _start); Clear(); _desk.Forget(); }
                 long have = Volatile.Read(ref _written) - pos; if (have < Hop) break;
                 if (have > Ring - 2 * Size) { pos += have / Hop * Hop - Hop; Clear(); Array.Clear(_outL); Array.Clear(_outR); }
                 float peak = 0; for (int i = 0; i < Hop; i++) { int k = (int)(pos + i) & (Ring - 1); _newM[i] = _mid[k]; _newS[i] = _side[k]; peak = MathF.Max(peak, MathF.Abs(_newM[i]) + MathF.Abs(_newS[i])); }
                 // Nothing at all for half a second: nothing to do either, until there is.
                 _quiet = peak < 1e-7f ? _quiet + 1 : 0; int at = (int)pos & (Ring - 1);
                 if (_quiet > 50) for (int i = 0; i < Hop; i++) _outL[at + i & (Ring - 1)] = _outR[at + i & (Ring - 1)] = 0;
-                else { Frame(_best, _amount); for (int i = 0; i < Hop; i++) { int k = at + i & (Ring - 1); _outL[k] = _olaM[i] + _olaS[i]; _outR[k] = _olaM[i] - _olaS[i]; } Shift(_olaM); Shift(_olaS); }
+                else { Frame(_best, _amount, _studio); for (int i = 0; i < Hop; i++) { int k = at + i & (Ring - 1); _outL[k] = _olaM[i] + _olaS[i]; _outR[k] = _olaM[i] - _olaS[i]; } Shift(_olaM); Shift(_olaS); }
                 pos += Hop; Volatile.Write(ref _done, pos);
             }
         }
@@ -83,7 +84,7 @@ public sealed class VoiceCleaner : IDisposable
     void Clear() { _net.Reset(); _t = _quiet = 0; foreach (var a in new[] { _olaM, _olaS, _lastM, _lastS }) Array.Clear(a); foreach (var h in new[] { _mr, _mi, _sr, _si, _pr, _pi, _co }) foreach (var a in h) Array.Clear(a); }
 
     /// <summary>Takes the next 10 ms from _newM and _newS and adds the result to _olaM and _olaS, whose first half is then finished.</summary>
-    void Frame(bool best, float amount)
+    void Frame(bool best, float amount, float studio)
     {
         for (int i = 0; i < Hop; i++) { _re[i] = _lastM[i] * Window[i]; _im[i] = _lastS[i] * Window[i]; _re[Hop + i] = _newM[i] * Window[Hop + i]; _im[Hop + i] = _newS[i] * Window[Hop + i]; _lastM[i] = _newM[i]; _lastS[i] = _newS[i]; }
         // One complex transform carries both: what is the same left and right in the real part, the difference in the imaginary part.
@@ -97,12 +98,14 @@ public sealed class VoiceCleaner : IDisposable
             _net.Filter.CopyTo(_co[now]); var co = _co[two]; xr = _mr[four]; xi = _mi[four]; sr = _sr[four]; si = _si[four]; Array.Copy(_pr[two], _sumR, Bins); Array.Copy(_pi[two], _sumI, Bins); Array.Clear(_sumR, 0, Low); Array.Clear(_sumI, 0, Low);
             for (int j = 0; j < Order; j++) { float[] a = _pr[(four + j) % 5], b = _pi[(four + j) % 5]; for (int k = 0; k < Low; k++) { float c = co[k * 10 + j * 2], s = co[k * 10 + j * 2 + 1]; _sumR[k] += a[k] * c - b[k] * s; _sumI[k] += a[k] * s + b[k] * c; } }
         }
-        float keep = amount >= 1 ? 0 : Db.Raw(-6 - 34 * amount); for (int k = 0; k < Bins; k++) wide += sr[k] * sr[k] + si[k] * si[k];
+        float keep = amount >= 1 ? 0 : Db.Raw(-6 - 34 * amount); for (int k = 0; k < Bins; k++) { wide += sr[k] * sr[k] + si[k] * si[k]; _sumR[k] += (xr[k] - _sumR[k]) * keep; _sumI[k] += (xi[k] - _sumI[k]) * keep; }
+        bool shape = _desk.Next(_sumR, _sumI, studio);
         for (int k = 0; k < Bins; k++)
         {
-            float a = _sumR[k] + (xr[k] - _sumR[k]) * keep, b = _sumI[k] + (xi[k] - _sumI[k]) * keep, c = 0, d = 0;
+            float a = _sumR[k], b = _sumI[k], c = 0, d = 0;
             // The network hears one channel. What differs between left and right goes down as much as what they share.
             if (wide > 1e-9f) { float g = MathF.Min(1, MathF.Sqrt((a * a + b * b) / (xr[k] * xr[k] + xi[k] * xi[k] + 1e-12f))); c = sr[k] * g; d = si[k] * g; }
+            if (shape) { float g = _desk.Gain[k]; a *= g; b *= g; c *= g; d *= g; }
             // Swapped real and imaginary parts turn the transform around.
             int q = k == 0 ? 0 : Size - k; _im[k] = a - d; _re[k] = b + c; if (q == k || k == Hop) { _im[k] = a; _re[k] = c; } else { _im[q] = a + d; _re[q] = c - b; }
         }

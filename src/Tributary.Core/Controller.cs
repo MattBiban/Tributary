@@ -14,7 +14,7 @@ public sealed class Controller : IDisposable
     /// <summary>Desktop window only: shows a file dialog. Argument is "sound", "sounds", "import" or "export".</summary>
     public Func<string, string[]?>? PickFile; public Action<string>? OpenTarget; public Action<bool>? Autostart; /* Closes the app the normal way, which also unplugs the virtual devices properly. */ public Action? Quit;
     public readonly VirtualHub Hub = new(); public readonly VirtualDriver Virtual; public readonly Updater Updates;
-    readonly string _dir; readonly object _lock = new(); readonly Thread _loop; readonly AutoResetEvent _wake = new(false); readonly object _saving = new(); volatile bool _stop; int _restart; long _dirty; string _status = "";
+    readonly string _dir; readonly object _lock = new(); readonly Thread _loop; readonly AutoResetEvent _wake = new(false); readonly object _saving = new(); volatile bool _stop; int _restart; long _dirty, _saidAt; string _status = "", _said = "", _scene = "", _sceneBefore = ""; /* Counts whole mixes, so a window knows when what it could undo is gone. */ int _mix;
     /* Inputs removed since the last scene change, newest on top, for Undo. */ readonly Stack<(StripState strip, int at)> _removed = new();
     readonly Fft _fft = new(2048); readonly float[] _re = new float[2048], _im = new float[2048];
     public string SceneDir => Path.Combine(_dir, "scenes");
@@ -58,7 +58,7 @@ public sealed class Controller : IDisposable
     void Loop()
     {
         long scan = 0;
-        lock (_lock) { for (int i = 0; i < State.Pads.Length; i++) LoadPad(i); }
+        for (int i = 0; i < MixerState.PadCount; i++) LoadPad(i);
         while (!_stop)
         {
             try
@@ -68,7 +68,8 @@ public sealed class Controller : IDisposable
                 var st = StatusJson(); if (st != _status) { _status = st; Send(st); }
                 if (_dirty != 0 && Environment.TickCount64 - _dirty > 800) Save();
             }
-            catch (Exception e) { Send(Msg("error", Plain(e))); }
+            // Trouble that stays, such as a full disk, is told once and not twice a second.
+            catch (Exception e) { string why = Plain(e); long now = Environment.TickCount64; if (why != _said || now - _saidAt > 60_000) { _said = why; _saidAt = now; Send(Msg("error", why)); } }
             _wake.WaitOne(500);
         }
     }
@@ -76,7 +77,7 @@ public sealed class Controller : IDisposable
     static string Msg(string t, string text) => new JsonObject { ["t"] = t, ["text"] = text }.ToJsonString();
     static string J(object o) => JsonSerializer.Serialize(o, StatePath.Json);
 
-    public string StateJson() { lock (_lock) return J(new { t = "state", state = State, scenes = Scenes(), presets = _presets, tags = MixerState.BusTags, recordFolder = RecordFolder }); }
+    public string StateJson() { lock (_lock) return J(new { t = "state", state = State, scenes = Scenes(), scene = _scene, mix = _mix, presets = _presets, tags = MixerState.BusTags, recordFolder = RecordFolder }); }
     public string DevicesJson() => J(new { t = "devices", devices = Devices.Devices });
     public string StatusJson() => J(new
     {
@@ -92,6 +93,8 @@ public sealed class Controller : IDisposable
         var dir = Path.Combine(_dir, "presets"); if (!Directory.Exists(dir)) return;
         foreach (var f in Directory.GetFiles(dir, "*.json").Order()) try { var p = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(f)); if (p.ValueKind == JsonValueKind.Object) _presets[Path.GetFileNameWithoutExtension(f)] = p; } catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { /* One bad file costs only that preset. */ }
     }
+    /// <summary>A scene as its file is called. Windows takes "call" for "Call".</summary>
+    string Listed(string n) => Array.Find(Scenes(), x => x.Equals(n, StringComparison.OrdinalIgnoreCase)) ?? n;
     string[] Scenes() => [.. Directory.GetFiles(SceneDir, "*.json").Select(f => Path.GetFileNameWithoutExtension(f)!).Order()];
 
     public string TelemetryJson(bool spectrum)
@@ -161,7 +164,7 @@ public sealed class Controller : IDisposable
                 {
                     var f = Pick("import"); if (f == null) return null; MixerState n; try { n = JsonSerializer.Deserialize<MixerState>(File.ReadAllText(f[0]), StatePath.Lenient)!; if (n.Strips is not { Count: > 0 } || n.Buses is not { Length: > 0 }) throw new JsonException(); } catch (JsonException) { throw new ArgumentException("That file isn't a Tributary settings file."); }
                     // What is installed on this PC stays as it is, whatever PC the file came from.
-                    lock (_lock) { n.Settings ??= new(); var was = State.Settings; (n.Settings.Virtual, n.Settings.MoreMics, n.Settings.LastOutput, n.Settings.LastInput, n.Settings.CallOutput, n.Settings.CallInput, n.Settings.PlayHere, n.Settings.RecordHere, n.Settings.CallPlayHere, n.Settings.CallRecordHere, n.Settings.StartWithWindows, n.Settings.Listen) = (was.Virtual, was.MoreMics, was.LastOutput, was.LastInput, was.CallOutput, was.CallInput, was.PlayHere, was.RecordHere, was.CallPlayHere, was.CallRecordHere, was.StartWithWindows, -1); n.Normalize(); Engine.Soundboard.StopAll(); Array.Clear(Engine.Soundboard.Clips); State = n; _removed.Clear(); Engine.Apply(n); Devices.GuardFeedback(); Engine.Recorder.SetReplay(n.Settings.Replay, n.Settings.ReplayBus); for (int i = 0; i < n.Pads.Length; i++) LoadPad(i); } break;
+                    lock (_lock) { n.Settings ??= new(); var was = State.Settings; (n.Settings.Virtual, n.Settings.MoreMics, n.Settings.LastOutput, n.Settings.LastInput, n.Settings.CallOutput, n.Settings.CallInput, n.Settings.PlayHere, n.Settings.RecordHere, n.Settings.CallPlayHere, n.Settings.CallRecordHere, n.Settings.StartWithWindows, n.Settings.Listen) = (was.Virtual, was.MoreMics, was.LastOutput, was.LastInput, was.CallOutput, was.CallInput, was.PlayHere, was.RecordHere, was.CallPlayHere, was.CallRecordHere, was.StartWithWindows, -1); n.Normalize(); Engine.Soundboard.StopAll(); Array.Clear(Engine.Soundboard.Clips); State = n; _removed.Clear(); _scene = ""; _mix++; Engine.Apply(n); Devices.GuardFeedback(); Engine.Recorder.SetReplay(n.Settings.Replay, n.Settings.ReplayBus); } for (int i = 0; i < MixerState.PadCount; i++) LoadPad(i); break;
                 }
             case "addStrip":
                 lock (_lock)
@@ -192,15 +195,20 @@ public sealed class Controller : IDisposable
                 lock (_lock)
                 {
                     State.Settings.SetupDone = true; Dev(State.Buses[0], Str(c, "listen"));
-                    if (State.Strips.Count > 0 && Str(c, "mic") != "") Src(State.Strips[0], SourceKind.Device, Str(c, "mic"));
+                    if (Str(c, "mic") is { Length: > 0 } mic)
+                    {
+                        // The microphone that is there, or an empty place for one, or a new one that only others hear. No other input changes.
+                        var s = State.Strips.Find(s => s.Source.Kind == SourceKind.Device) ?? State.Strips.Find(s => s.Source.Kind == SourceKind.None && s.Color == 0);
+                        if (s == null && State.Strips.Count < MixerState.MaxStrips) { State.Strips.Add(s = new StripState { Name = "Mic", Color = 0 }); s.Sends[5] = true; Engine.Apply(State); }
+                        if (s != null) { s.Source = new() { Kind = SourceKind.Device, Id = mic, Label = Label(mic) }; Devices.GuardFeedback(); }
+                    }
                     if (c.TryGetProperty("everything", out var all) && all.GetBoolean()) WindowsDefault(true, null);
                     void Dev(BusState b, string id) { b.Device = id; b.DeviceLabel = Label(id); }
-                    void Src(StripState s, SourceKind k, string id) => s.Source = new() { Kind = k, Id = id, Label = Label(id) };
                     string Label(string id) => id == "default" ? "Windows default" : Devices.Devices.FirstOrDefault(d => d.Id == id)?.Name ?? "";
                 }
                 break;
-            case "sceneSave": { var n = SceneName(Str(c, "name")); lock (_lock) File.WriteAllText(Path.Combine(SceneDir, n + ".json"), J(new { State.Strips, State.Buses, State.Fx, State.Settings.Layout })); break; }
-            case "sceneDelete": File.Delete(Path.Combine(SceneDir, SceneName(Str(c, "name")) + ".json")); break;
+            case "sceneSave": { var n = SceneName(Str(c, "name")); lock (_lock) File.WriteAllText(Path.Combine(SceneDir, n + ".json"), J(new { State.Strips, State.Buses, State.Fx, State.Settings.Layout })); _scene = Listed(n); break; }
+            case "sceneDelete": { var n = SceneName(Str(c, "name")); File.Delete(Path.Combine(SceneDir, n + ".json")); if (n.Equals(_scene, StringComparison.OrdinalIgnoreCase)) _scene = ""; break; }
             case "sceneLoad": LoadScene(Str(c, "name")); break;
             case "sceneUndo": UndoScene(); break;
             case "record": Record(); return null;
@@ -213,7 +221,7 @@ public sealed class Controller : IDisposable
             case "padClear": { int i = Int(c, "i", MixerState.PadCount); lock (_lock) { Engine.Soundboard.Stop(i); Engine.Soundboard.Clips[i] = null; State.Pads[i] = new(); } break; }
             case "padPlay": PlayPad(Int(c, "i", MixerState.PadCount)); return null;
             case "padsStop": Engine.Soundboard.StopAll(); return null;
-            case "bindAdd": lock (_lock) { var b = new BindingState { Trigger = Str(c, "trigger"), Action = Str(c, "action"), Target = StatePath.ById(State, Str(c, "target")), Label = Str(c, "label"), Amount = c.TryGetProperty("amount", out var am2) ? Math.Clamp(am2.GetSingle(), -24, 24) : 0 }; State.Bindings = [.. State.Bindings.Where(x => x.Trigger != b.Trigger || x.Target != b.Target), b]; } break;
+            case "bindAdd": if (Str(c, "trigger") is var key && key.StartsWith("key:") && Bindings.ParseKey(key[4..]) == null) throw new ArgumentException("That key doesn’t work as a shortcut. Try another one."); lock (_lock) { var b = new BindingState { Trigger = Str(c, "trigger"), Action = Str(c, "action"), Target = StatePath.ById(State, Str(c, "target")), Label = Str(c, "label"), Amount = c.TryGetProperty("amount", out var am2) ? Math.Clamp(am2.GetSingle(), -24, 24) : 0 }; State.Bindings = [.. State.Bindings.Where(x => x.Trigger != b.Trigger || x.Target != b.Target), b]; } break;
             case "bindRemove": lock (_lock) State.Bindings = [.. State.Bindings.Where(b => b.Id != Str(c, "id"))]; break;
             case "learn": Bindings.Learn = c.GetProperty("on").GetBoolean() ? t => Send(new JsonObject { ["t"] = "learn", ["trigger"] = t }.ToJsonString()) : null; return null;
             case "tap": Engine.SpectrumTap = c.GetProperty("n").GetInt32(); return null;
@@ -305,14 +313,14 @@ public sealed class Controller : IDisposable
         for (int i = 0; i < d.Buses.Length; i++) (d.Buses[i].Device, d.Buses[i].DeviceLabel, d.Buses[i].Name) = (State.Buses[i].Device, State.Buses[i].DeviceLabel, State.Buses[i].Name);
         return new() { Strips = d.Strips, Buses = d.Buses, Fx = d.Fx, Layout = new() };
     }
-    void UndoScene() { var b = _before ?? throw new InvalidOperationException("There is no earlier mix to go back to."); Use(JsonSerializer.Deserialize<SceneFile>(b, StatePath.Json)!); _before = null; }
-    void Use(SceneFile s) { lock (_lock) { _before = J(new { State.Strips, State.Buses, State.Fx, State.Settings.Layout }); if (s.Layout != null) State.Settings.Layout = s.Layout; var n = new MixerState { Strips = s.Strips, Buses = s.Buses, Fx = s.Fx, Pads = State.Pads, Player = State.Player, Bindings = State.Bindings, Settings = State.Settings }; n.Normalize(); /* How a device is played belongs to the device, not to the mix. */ for (int i = 0; i < n.Buses.Length; i++) if (n.Buses[i].Device == State.Buses[i].Device) (n.Buses[i].Exclusive, n.Buses[i].Rate) = (State.Buses[i].Exclusive, State.Buses[i].Rate); State = n; _removed.Clear(); Engine.Apply(n); Devices.GuardFeedback(); } }
+    void UndoScene() { var b = _before ?? throw new InvalidOperationException("There is no earlier mix to go back to."); Use(JsonSerializer.Deserialize<SceneFile>(b, StatePath.Json)!, _sceneBefore); _before = null; }
+    void Use(SceneFile s, string name) { lock (_lock) { (_sceneBefore, _scene) = (_scene, name); _mix++; _before = J(new { State.Strips, State.Buses, State.Fx, State.Settings.Layout }); if (s.Layout != null) State.Settings.Layout = s.Layout; var n = new MixerState { Strips = s.Strips, Buses = s.Buses, Fx = s.Fx, Pads = State.Pads, Player = State.Player, Bindings = State.Bindings, Settings = State.Settings }; n.Normalize(); /* How a device is played belongs to the device, not to the mix. */ for (int i = 0; i < n.Buses.Length; i++) if (n.Buses[i].Device == State.Buses[i].Device) (n.Buses[i].Exclusive, n.Buses[i].Rate) = (State.Buses[i].Exclusive, State.Buses[i].Rate); State = n; _removed.Clear(); Engine.Apply(n); Devices.GuardFeedback(); } }
     sealed class SceneFile { public List<StripState> Strips = []; public BusState[] Buses = []; public FxState Fx = new(); /* Missing in older scenes, which leave the desk as it is. */ public LayoutState? Layout; }
     public void LoadScene(string name)
     {
-        if (name.Trim() == DefaultScene) { lock (_lock) Use(Fresh()); return; }
+        if (name.Trim() == DefaultScene) { lock (_lock) Use(Fresh(), DefaultScene); return; }
         var f = Path.Combine(SceneDir, SceneName(name) + ".json"); if (!File.Exists(f)) throw new ArgumentException($"There is no scene called {name}.");
-        Use(JsonSerializer.Deserialize<SceneFile>(File.ReadAllText(f), StatePath.Lenient)!);
+        Use(JsonSerializer.Deserialize<SceneFile>(File.ReadAllText(f), StatePath.Lenient)!, Listed(name.Trim()));
     }
     public void Record()
     {
@@ -320,7 +328,14 @@ public sealed class Controller : IDisposable
         lock (_lock) { Engine.Record(RecordFolder, State.Buses.Select((b, i) => (i, b.Name)).Where(x => State.Settings.RecordBuses[x.i]), State.Settings.RecordStrips ? State.Strips.Select((s, i) => (i, s.Name)) : []); }
     }
     public void PlayPad(int i) { if (Engine.Soundboard.Playing(i)) Engine.Soundboard.Stop(i); else Engine.Soundboard.Play(i, State.Pads[i]); }
-    void LoadPad(int i) { var p = State.Pads[i]; if (p.File == "" || !File.Exists(p.File)) return; try { Engine.Soundboard.Clips[i] = Soundboard.Decode(p.File); } catch { } }
+    /// <summary>Decoding takes a while, so nothing waits for it. The pad may have been given another sound meanwhile.</summary>
+    void LoadPad(int i) { var p = State.Pads[i]; string f = p.File; if (f == "" || !File.Exists(f)) return; try { var clip = Soundboard.Decode(f); lock (_lock) if (State.Pads[i] == p && p.File == f) Engine.Soundboard.Clips[i] = clip; } catch { } }
 
-    public void Dispose() { _stop = true; _wake.Set(); if (_loop.IsAlive) _loop.Join(3000); Bindings.Dispose(); if (_dirty != 0) Save(); Virtual.Dispose(); Engine.Dispose(); }
+    public void Dispose()
+    {
+        _stop = true; _wake.Set(); if (_loop.IsAlive) _loop.Join(3000); Bindings.Dispose();
+        // Whatever is wrong with the disk, the virtual devices have to be unplugged properly.
+        if (_dirty != 0) try { Save(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        Virtual.Dispose(); Engine.Dispose();
+    }
 }

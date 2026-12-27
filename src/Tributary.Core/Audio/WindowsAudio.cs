@@ -43,7 +43,7 @@ public static unsafe partial class WindowsAudio
     public static void SetDefault(string id, params ReadOnlySpan<int> roles)
     {
         var p = (IPolicyConfig)new PolicyConfigCo(); if (roles.Length == 0) roles = [0, 1];
-        foreach (var r in roles) Native.Check(p.SetDefaultEndpoint(id, r), "Can't change the Windows default device"); Marshal.ReleaseComObject(p);
+        try { foreach (var r in roles) Native.Check(p.SetDefaultEndpoint(id, r), "Can't change the Windows default device"); } finally { Marshal.ReleaseComObject(p); }
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct ProcessEntry { public int Size; public uint Usage; public int Pid; public IntPtr Heap; public uint Module, Threads; public int Parent, Priority; public uint Flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Exe; }
