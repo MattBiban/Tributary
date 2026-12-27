@@ -32,7 +32,10 @@ public sealed class StereoFifo(int capacityPow2 = 32768)
 /// </summary>
 public sealed class DriftReader
 {
-    const int Taps = 32, Phases = 128; static readonly float[] Table = Build();
+    /// <summary>What the filter itself holds back, in samples.</summary>
+    public const int Lag = Taps / 2;
+    // Flat to 21 kHz, and whatever doesn't belong stays 98 dB down, up there as well. Half as long, highs came out 25 dB dirtier.
+    const int Taps = 64, Phases = 256; static readonly float[] Table = Build();
     readonly StereoFifo _f; readonly float[] _hl = new float[Taps * 2], _hr = new float[Taps * 2]; int _h; double _pos, _avg; bool _primed; float _gain, _ll, _lr; readonly bool _gappy, _adaptive;
     const int Small = 96, Window = 24000; int _low = int.MaxValue, _seen, _idle, _packet, _reserve = Small; long _young = long.MaxValue, _calm; bool _near = true, _ran;
     public int Target; public long Underruns; public double Ratio = 1; public bool Primed => _primed;
@@ -45,13 +48,16 @@ public sealed class DriftReader
             double sum = 0, fr = (double)p / Phases;
             for (int i = 0; i < Taps; i++)
             {
-                double x = i - (Taps / 2 - 1) - fr, u = x / (Taps / 2), w = Math.Abs(u) >= 1 ? 0 : .42 + .5 * Math.Cos(Math.PI * u) + .08 * Math.Cos(2 * Math.PI * u);
-                double c = .96, v = (Math.Abs(x) < 1e-9 ? c : Math.Sin(Math.PI * x * c) / (Math.PI * x)) * w; t[p * Taps + i] = (float)v; sum += v;
+                double x = i - (Taps / 2 - 1) - fr, w = Kaiser(x / (Taps / 2), 9);
+                double c = .98, v = (Math.Abs(x) < 1e-9 ? c : Math.Sin(Math.PI * x * c) / (Math.PI * x)) * w; t[p * Taps + i] = (float)v; sum += v;
             }
             for (int i = 0; i < Taps; i++) t[p * Taps + i] /= (float)sum;
         }
         return t;
     }
+    /// <summary>The Kaiser window: u runs from -1 to 1, and a larger b trades a wider slope for less leakage.</summary>
+    public static double Kaiser(double u, double b) => Math.Abs(u) >= 1 ? 0 : Bessel(b * Math.Sqrt(1 - u * u)) / Bessel(b);
+    static double Bessel(double x) { double s = 1, t = 1; for (int k = 1; k < 40; k++) { t *= x / 2 / k * (x / 2 / k); s += t; } return s; }
     /// <param name="now">Only tests pass a time.</param>
     public void Read(Span<float> l, Span<float> r, long now = 0)
     {

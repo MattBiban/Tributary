@@ -1,8 +1,8 @@
 # Scene view
 
-A black desk in a dim room. It stays dark until sound arrives. The person using it is in a game, a call or a stream and looks at it for a second, so colour is reserved for one question: who hears this?
+A desk of dark satin metal in a dim room. It stays dark until sound arrives. The person using it is in a game, a call or a stream and looks at it for a second, so colour is reserved for one question: who hears this?
 
-`ui/scene/style.css` holds the tokens, and `.light` swaps their values for the white version and nothing else. The rules that count for both views are in `DESIGN.md`.
+`ui/scene/style.css` holds the tokens, and `.light` swaps their values for the white version and nothing else. The rules that count for both views, and the metal they are made of, are in `DESIGN.md`.
 
 ## Colors
 
@@ -17,8 +17,9 @@ Colour carries meaning. If a colour isn't answering a question below, it doesn't
 
 - `--now` holds the current signal colour. A `.b` ancestor turns it orange and `.muted` turns it grey, so controls inside never pick a colour themselves.
 - An input's fader and meter are orange when only others hear it, such as a microphone, or when the faders show a B mix. The rest of the strip keeps its meaning.
+- Names and letters in a signal colour, such as A1, use `--say`: the same colour, a shade darker in the white version so it can be read.
 - Text on pink or orange is `ink`. Text on grey is `text`, so a muted channel still shows where it will go.
-- Text needs 4.5:1 in both versions.
+- Text needs 4.5:1 in both versions, also on the lightest point of a sheen.
 
 ## Typography
 
@@ -37,15 +38,20 @@ Bahnschrift, the DIN lettering of equipment panels, which ships with Windows. Ch
 
 ## Elevation & Depth
 
-Flat, separated by 1 px lines. Wells are black and hold anything that carries a level or a value. Fader caps are the only raised objects: a soft vertical gradient, a light top edge and a short shadow. Pop-ups use an `edge` border and a short shadow. No glows.
+The desk is one sheet of metal. Two faint bands of light run across all of it, and the strips are parted by a seam: a dark line with a light edge beside it (`--seam`, `--catch`). The selected strip is a plate that lies a little higher.
+
+- **Cut out:** wells hold anything that carries a level or a value: source, pad, meter, graph and text box. They are near black, or grey in white, with a soft shade along the top.
+- **Standing up:** buttons have a light top edge and a short shadow, and go in when pressed.
+- **Machined:** fader caps have a hollow across the middle with the signal line in it (`--cap` over `--capface`). Knobs are turned discs with light on two sides (`--turned`). The number stands on the disc, so the disc stays dark enough to read it.
+- Pop-ups use an `edge` border, a light top edge and a short shadow. No glows.
 
 ## Components
 
 - **Faders:** a 6 px track with a tick at 0 dB, a 36 x 23 px cap, and the meter with its scale beside it. The line on the cap and the track below it light up while sound passes. The level stands below and can be typed.
-- **Sliders:** drag, wheel, arrow keys, double-click to reset, Shift for fine moves. Faders, knobs and pads all behave this way. Inside a list that scrolls, the wheel scrolls the list.
+- **Sliders:** a groove with a small metal handle. Drag, wheel, arrow keys, double-click to reset, Shift for fine moves. Faders, knobs and pads all behave this way. Inside a list that scrolls, the wheel scrolls the list.
 - **Knobs button:** hides knobs and pads on every strip. Each processing step then becomes one small button.
 - **Lanes:** each has a bar with a grip, minimise, maximise and delete. Folded: 40 px with name, meter and mute, and one click opens it. Maximised: controls on the left, a fader of full height on the right. Every edge that resizes shows a white line on hover and resets on a double-click.
-- **Motor faders:** when the mix view or scene changes, faders glide to their new places in 420 ms. This is the one authored motion. It is off under reduced motion.
+- **Motor faders:** when the mix view or scene changes, faders glide to their new places in 420 ms. This is the one authored motion, and it is off under reduced motion. Everything else only eases from one state to the next.
 - **Colour pad and equaliser knobs:** the same three tone settings. The pad says "Custom tone" when its dot sits in the middle but tone is applied.
 - **Strip identity:** each channel has an icon, not a colour.
 - **Meters:** pink or orange, then white from -0.1 dB. Clipping also puts a bar above the meter. An empty meter keeps an outline, so it shows on black. The thin line on the left is how far the channel is being turned down.
@@ -58,6 +64,7 @@ Flat, separated by 1 px lines. Wells are black and hold anything that carries a 
 - Do name controls by what they do, and say how to recover in errors.
 - Don't use orange for warnings. A problem is written out, on a tinted line.
 - Don't add another accent colour, a glow, or a gradient on text.
+- Don't tint the metal, and don't give it a texture.
 - Don't tell channels apart by colour.
 - Don't use emoji or symbols as icons; draw them in `ICONS` in `base.js`.
 - Don't insert text with `innerHTML`; use `h()`.

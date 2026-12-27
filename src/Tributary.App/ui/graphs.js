@@ -16,7 +16,7 @@ function frame(t) {
   requestAnimationFrame(frame); const dt = Math.min(.1, (t - lastT) / 1000); lastT = t; if (!M || !S || document.hidden) return; const fresh = M !== seen; seen = M;
   if (!page) drawBars(dt, t, fresh); drawStreams(dt, fresh);
   for (const v of views) if (v.cv.isConnected) v.draw(dt, fresh);
-  if (!fresh) return; const r = $('#rec'), on = M.rec >= 0, clock = x => `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, '0')}`; r.classList.toggle('on', on); r.lastChild.textContent = on ? 'Stop ' + clock(M.rec) : 'Record';
+  if (!fresh) return; const r = $('#rec'), on = M.rec >= 0, clock = x => `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, '0')}`, now = on ? 'Stop ' + clock(M.rec) : 'Record'; r.classList.toggle('on', on); if (r.lastChild.textContent !== now) r.lastChild.textContent = now;
   document.querySelectorAll('[data-pad]').forEach(e => e.classList.toggle('on', M.pads.includes(+e.dataset.pad))); document.querySelectorAll('[data-gr]').forEach(e => { const v = (sel.kind === 'strips' ? M.s : M.b)[sel.i]; e.style.width = v ? clamp(-v[+e.dataset.gr] / 24, 0, 1) * 100 + '%' : 0; });
   liveFields.forEach(f => f(clock)); if (t - (frame.h || 0) > 500) { frame.h = t; health();}
 }

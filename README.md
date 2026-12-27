@@ -9,12 +9,12 @@
 - **A fader for every app.** Turn the music down without touching the game.
 - **Separate mixes.** Your friends hear your voice, your stream hears your voice and the game, and you hear everything.
 - **One virtual device, no cables.** Pick *Microphone (Tributary)* in Discord, OBS or a game, and it carries the mix you made for it.
-- **A studio on your microphone.** Noise removal, gate, equaliser, compressor and de-esser, with presets to start from.
-- **Short delay.** About 20 ms from microphone to headphones, measured on one PC.
+- **A studio on your microphone.** Noise removal that knows a voice from a keyboard, plus gate, equaliser, compressor and de-esser, with presets to start from.
+- **Short delay.** About 20 ms from microphone to headphones, measured on one PC. [Noise removal](#6-make-your-voice-sound-good) adds 11 to 70 ms, depending on the kind you choose.
 
 **Pink is what you hear. Orange is what others hear.** That holds everywhere in the app.
 
-[Install](#install) · [How to use it](#how-to-use-it) · [Two views](#two-views) · [All features](#all-features) · [Fixing problems](#fixing-problems) · [Build it yourself](#build-it-yourself)
+[Install](#install) · [Updates](#updates) · [How to use it](#how-to-use-it) · [Two views](#two-views) · [All features](#all-features) · [Fixing problems](#fixing-problems) · [Build it yourself](#build-it-yourself)
 
 ## Install
 
@@ -22,7 +22,19 @@
 2. The setup isn't code-signed, so Windows may say it "protected your PC". Choose **More info**, then **Run anyway**.
 3. Open Tributary from the Start menu.
 
-It needs no administrator rights and no internet: everything Tributary runs on is in the setup file. To update, run a newer setup file. Your mix and settings stay.
+The setup is about 8 MB and needs no administrator rights. It downloads only what your PC doesn't have yet, straight from Microsoft: .NET 10 (76 MB) and WebView2 (295 MB). Most Windows 11 PCs already have WebView2.
+
+<img src="docs/images/installer.png" width="598" alt="The setup while it downloads: every part with its state, the data rate, the internet speed and the time left">
+
+It needs internet only if something is missing. If it can't get .NET, it stops and changes nothing. A PC without .NET 10 gets it in Tributary's own folder.
+
+### Updates
+
+Once a day, Tributary asks GitHub whether there is a newer version. If there is, an **Update** button appears in the top bar. Press it and choose **Update now**: Tributary downloads the new version, checks its SHA-256 and installs it. The sound stops for a few seconds, then the window comes back. Your mixes and settings stay.
+
+Nothing about you or your PC is sent. Under **Settings > Updates** you can look for a new version at once, or switch the daily look off.
+
+Version 1.0.0 can't do this yet. If you have it, run the new setup once.
 
 ## How to use it
 
@@ -32,7 +44,7 @@ The first start asks for your headphones or speakers and your microphone.
 
 <img src="docs/images/setup.png" width="540" alt="The first start: choose where you listen, choose your microphone, and install the virtual device">
 
-**Install** adds Tributary to Windows as a sound device. This is what lets apps play into the mixer and lets other apps use your mix as a microphone. Windows asks for permission once, and this one step needs internet.
+**Install** adds Tributary to Windows as a sound device. This is what lets apps play into the mixer and lets other apps use your mix as a microphone. Windows asks for permission once, and this step needs internet too.
 
 > [!WARNING]
 > The device uses a third-party driver that has caused blue screens on some PCs. Save your work first, and read [about the driver](#about-the-driver). You can skip this step and add the device later under **Settings**.
@@ -84,7 +96,19 @@ In Discord, OBS or your game, choose **Microphone (Tributary)** as the microphon
 
 Select your microphone and choose one of the **Voice presets**: *Clean voice*, *Podcast*, *Noisy room* or *Telephone*. Then change what you like. Drag the dots on the equaliser, and watch your voice behind them.
 
-![The details of a microphone: noise removal, gate, equaliser with a live spectrum, compressor, and where the sound goes](docs/images/voice.png)
+![The details of a microphone: the list of effects, noise removal set to Best with a live spectrum, and where the sound goes](docs/images/voice.png)
+
+**Noise removal** comes in three kinds:
+
+| Kind | Takes out | Holds the microphone back by |
+|---|---|---|
+| **Best** | The noise behind a voice, also keyboards, traffic and barking dogs | About 70 ms |
+| **Quick** | The same, but a bit more noise stays | About 30 ms |
+| **Light** | Steady noise such as fans and hiss. Also for music, games and older PCs | 11 ms |
+
+Best and Quick are a neural network that runs on your own PC, on the processor. Nothing is sent anywhere. Best took about 10% of one core on one PC. If yours is too slow, Light takes over. With Best and Quick, Tributary takes the microphone without Windows' own noise removal, so it isn't cleaned twice.
+
+In our test with 24 noisy recordings, the quality score (DNSMOS overall, 1 to 5) rose from 2.59 to 3.39 with Best, 2.95 with Quick and 2.69 with Light. The clean originals scored 3.34.
 
 ### 7. Save it as a scene
 
@@ -132,7 +156,7 @@ Switch at the top left or press **V**. Both show the same mix.
 
 **Your layout:** fold, widen, resize and move the strips in Scene view, change the size of everything, and choose black or white. Export the whole setup to a file and import it on another PC.
 
-**Safety:** feedback loops are blocked, devices reconnect by themselves, and differences between their clocks are corrected.
+**Safety:** feedback loops are blocked, devices reconnect by themselves, and differences between their clocks are corrected with clean resampling. Limiters hold the true peak, not only the samples.
 
 ### Keys in the window
 
@@ -158,6 +182,7 @@ Set shortcuts that work in other apps under **Shortcuts and MIDI**.
 |---|---|
 | **Thin or harsh sound** | Many PCs have effects such as DTS or Dolby in the audio driver, and they change everything after the mixer. Switch on **Skip Windows' effects** for that output. Other apps then can't play to that device directly, but they still play through Tributary. |
 | **Crackling** | Switch on **Extra buffer** in Settings. It adds about 20 ms of delay. |
+| **You hear yourself late** | *Best* noise removal holds the microphone back by about 70 ms. Choose *Quick* or *Light*. |
 | **You hear an app twice, or its fader does nothing** | The app plays straight to your speakers. Set its output to *Speakers (Tributary)*. Some apps only move after a restart. |
 | **An app doesn't show up** | It appears once it plays a sound. Apps that take a device for themselves (exclusive mode) can't be captured. |
 | **Others can't hear you** | Check that the microphone goes to **B1**, and that the other app uses *Microphone (Tributary)*. |
@@ -211,13 +236,13 @@ dotnet test Tributary.slnx
 ```
 
 - **Run it:** press F5 in VS Code. It uses a data folder of its own, so your real settings stay untouched.
-- **Make the setup file:** install [Inno Setup 6](https://jrsoftware.org/isinfo.php), then run `powershell -ExecutionPolicy Bypass -File tools/build-installer.ps1`. The first run downloads about 300 MB. The result is `dist/Tributary-Setup.exe`.
+- **Make the setup file:** install [Inno Setup 6](https://jrsoftware.org/isinfo.php), then run `powershell -ExecutionPolicy Bypass -File tools/build-installer.ps1`. The first run downloads about 76 MB. The result is `dist/Tributary-Setup.exe`.
 - **How it works:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The interface is plain JavaScript without a build step, described in [DESIGN.md](DESIGN.md). Ideas for later are in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 Bug reports and pull requests are welcome. Please say which Windows version and audio device you use, and run the tests before you send a change. [CLAUDE.md](CLAUDE.md) has the rules the code follows. The most important one: nothing on the audio thread may allocate memory or wait.
 
 ## Licence
 
-[MIT](LICENSE). Use it, change it and share it, also commercially. The software Tributary builds on is listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+[MIT](LICENSE). Use it, change it and share it, also commercially. The software Tributary builds on is listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). The neural network for noise removal is DPDFNet by Ceva, under Apache 2.0.
 
 If you know Voicemeeter, you'll recognise the A and B mixes. Tributary is written from scratch and isn't connected to VB-Audio. The names in the pictures are examples, and belong to their owners.

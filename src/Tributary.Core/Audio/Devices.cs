@@ -127,7 +127,7 @@ public sealed class DeviceManager(Engine engine)
                 SourceKind.Rest => own == null ? "" : !own.IsDefault ? "Windows doesn’t play here yet" : heard ? "" : "You don’t hear these apps",
                 _ => ""
             };
-            if (src.Kind is SourceKind.Device or SourceKind.Loopback && id == "") key = ""; else if (quick && src.Kind is SourceKind.Device or SourceKind.Loopback or SourceKind.App && key != "") key += "!";
+            if (src.Kind is SourceKind.Device or SourceKind.Loopback && id == "") key = ""; else if (quick && src.Kind is SourceKind.Device or SourceKind.Loopback or SourceKind.App && key != "") key += "!"; bool raw = src.Kind == SourceKind.Device && key != "" && s.State.Denoise.WantsRaw; if (raw) key += "~";
             _src.TryGetValue(s, out var cur); bool fault = s.Source?.Faulted == true, same = cur.key == key; if (fault) s.SourceError = s.Source!.Error;
             bool keep = same && (fault ? now < cur.retry : !restart && (s.Source != null || key == "" || now < cur.retry));
             if (keep && !fault && pid == 0 && src.Kind == SourceKind.App && id != "") s.SourceError = "Waiting for the app to start";
@@ -158,7 +158,7 @@ public sealed class DeviceManager(Engine engine)
             IAudioSource made = kind switch
             {
                 SourceKind.Soundboard => engine.Soundboard, SourceKind.Player => engine.Player, SourceKind.Tone => new ToneSource(false), SourceKind.Noise => new ToneSource(true),
-                SourceKind.Rest => whole != "" ? new CaptureStream(SourceKind.Loopback, id, 0, quick) : new RestStream(), _ => new CaptureStream(kind, id, pid, quick)
+                SourceKind.Rest => whole != "" ? new CaptureStream(SourceKind.Loopback, id, 0, quick) : new RestStream(), _ => new CaptureStream(kind, id, pid, quick, key.EndsWith('~'))
             };
             // Captured per app means captured before Windows' volume. A whole device already has it in.
             s.FromApps = made is RestStream || kind == SourceKind.App;

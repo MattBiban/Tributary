@@ -26,7 +26,7 @@ function sourceDialog(i) {
     } send({ c: 'batch', cmds: [['kind', 'none'], ['id', id], ['label', label], ['kind', kind]].map(([k, v]) => ({ c: 'set', path: `strips.${i}.source.${k}`, value: v })) }); closeDlg(); };
   const it = (kind, id, title, sub, label = title) => ({ title, sub, on: cur.kind === kind && (cur.id === id || !id), pick: use(kind, id, label) }), dev = kind => d => { const n = deviceName(d.name); return it(kind, d.id, n.model, d.isDefault ? 'Windows default' : n.kind, d.name); }; let list = null;
   // Only one input can have everything else, so choosing it here takes it from the other one.
-  const all = S.strips.findIndex((s, k) => k !== i && s.source.kind === 'rest'), rest = it('rest', '', 'Everything else', all < 0 ? 'Every app without its own input' : `Moves here from ${S.strips[all].name}`), take = rest.pick; rest.pick = () => { if (all >= 0) set(`strips.${all}.source.kind`, 'none'); take(); };
+  const all = S.strips.findIndex((s, k) => k !== i && s.source.kind === 'rest'), rest = it('rest', '', 'Everything else', all < 0 ? 'Every app without its own input' : S.strips[all].name === 'Everything else' ? 'Moves here from its present input' : `Moves here from ${S.strips[all].name}`), take = rest.pick; rest.pick = () => { if (all >= 0) set(`strips.${all}.source.kind`, 'none'); take(); };
   const ins = devices.filter(d => d.isInput && !d.own && !foreign(d)).sort(byName), outs = devices.filter(d => !d.isInput && !d.own && !foreign(d)).sort(byName), fill = chooser(i < 0 ? 'Add a sound' : `Where ${S.strips[i].name} comes from`, '', () => [
     ['Microphones', 'mic', [it('device', 'default', 'Windows default microphone', 'Follows Windows'), ...ins.map(dev('device'))]],
     ['Apps', 'screen', [rest, ...(list || []).map(a => it('app', a.id, a.name, a.active ? 'Playing now' : 'Open'))], !list ? 'Looking for apps…' : own('in')?.isDefault ? list.length ? null : 'Apps show up here once they play a sound.' : 'Apps also keep playing on their own device. To hear them only through the mixer, let Windows play into it under Settings.'],
@@ -65,6 +65,34 @@ function addOutput() {
   const hear = d => { const n = deviceName(d.name); return { title: n.model, sub: n.kind, pick: () => { send({ c: 'batch', cmds: [...cmd(you, { name: n.kind || n.model, deviceLabel: d.name, device: d.id }), ...S.strips.map((s, k) => ({ c: 'set', path: `strips.${k}.sends.${you}`, value: s.sends[0] }))] }); closeDlg(); } }; };
   const others = b => { const mic = own(tags[b]); return { title: S.buses[b].name, sub: mic ? `Shows up as ${mic.name}` : 'To record, or for a device you choose later', pick: () => { if (mic) send({ c: 'batch', cmds: cmd(b, { deviceLabel: mic.name, device: 'mic:' + tags[b] }) }); closeDlg(); card = false; openCard('buses', b); } }; };
   chooser('Add an output', '', () => [['Another place for you to listen', 'head', you == null ? [] : devices.filter(d => !d.isInput && !d.own && !foreign(d) && !used.includes(d.id)).sort(byName).map(hear), you == null ? 'All five are in use.' : null], ['A mix for others', 'cast', free(5, 8).map(others), free(5, 8).length ? 'Drag sounds to it to choose what they hear.' : 'All three are in use.']]);
+}
+/** Updates. The button in the top bar is only there when there is something to install. */
+function showUpdate() {
+  const u = status.update, b = $('#update'); if (!u) return; const t = { found: 'Update', loading: `Downloading ${u.percent}%`, installing: 'Installing' }[u.phase]; b.hidden = !t; if (t && b.textContent !== t) b.textContent = t; b.title = `Tributary ${u.version}`; b.onclick = updateDialog;
+  if (u.message && u.phase === 'found' && u.message !== showUpdate.said) toast(u.message, true); showUpdate.said = u.message;
+}
+function updateDialog() {
+  const u = status.update; if (u.phase !== 'found') return; const news = h('button', { onclick: () => send({ c: 'open', what: 'release' }) }, u.ready ? 'What’s new' : 'Open its page');
+  dialog(h('header', {}, h('h2', {}, `Tributary ${u.version} is out`), h('button.quiet', { onclick: closeDlg, 'aria-label': 'Close' }, icon('close'))), h('p', {}, `You have ${u.current}. ` + (u.ready ? 'Your mixes and settings stay as they are. Sound stops for a few seconds while Tributary closes and comes back.' : 'This copy didn’t come from the setup file, so get the new one from its page.')), u.message && h('p', {}, u.message),
+    h('div.acts', {}, news, h('button', { onclick: closeDlg }, 'Later'), u.ready && h('button.primary', { onclick: () => { closeDlg(); send({ c: 'updateInstall' }); } }, 'Update now')));
+}
+/** The part of the settings about updates. */
+function updateBox() {
+  const line = h('p'), acts = h('div.row'); let last;
+  pw('status', () => {
+    const u = status.update, key = JSON.stringify(u); if (!u || key === last) return; last = key;
+    line.textContent = { checking: 'Looking for a newer version…', latest: `Tributary ${u.current} is the newest version.`, found: `Tributary ${u.version} is out. You have ${u.current}. ${u.message}`, loading: `Downloading Tributary ${u.version}, ${u.percent}%`, installing: 'Installing. Tributary closes and comes back in a moment.', failed: u.message }[u.phase] || `This is Tributary ${u.current}.`;
+    acts.replaceChildren(u.phase === 'found' ? h('button.primary', { onclick: updateDialog }, 'Update') : h('button', { disabled: ['checking', 'loading', 'installing'].includes(u.phase), onclick: () => send({ c: 'updateCheck' }) }, 'Look for an update'));
+  });
+  return [h('h2', {}, 'Updates'), line, acts, check('Look every day', 'settings.updates', 'Asks GitHub, where Tributary comes from. Nothing about you or this PC is sent.')];
+}
+const CLEANERS = { best: ['Best', 'Knows a voice from everything else, such as keyboards, traffic and barking dogs. Holds this input back by about 70 ms.'], quick: ['Quick', 'Also knows a voice, but has less time to listen, so a bit more noise stays. About 30 ms.'], light: ['Light', 'Only takes out steady noise such as fans and hiss. For music and games, or an older PC. 11 ms.'] };
+const cleaner = p => `${CLEANERS[get(p + '.denoise.kind')]?.[0]}, ${pct(get(p + '.denoise.amount'))}`;
+/** How the noise behind an input is taken out. */
+function denoiseBox(p) {
+  const q = p + '.denoise', i = +p.split('.')[1], hint = h('p.dim'), show = () => { const t = status.strips[i]?.slow ? 'This PC can’t keep up with this one, so Light does the work. Switch noise removal off and on to try again.' : CLEANERS[get(q + '.kind')]?.[1]; if (hint.textContent !== t) hint.textContent = t; }; pw('status', show); pw(q + '.kind', show);
+  const pick = h('div.seg', { role: 'group', 'aria-label': 'Kind of noise removal' }, Object.entries(CLEANERS).map(([k, [t]]) => { const b = h('button', { onclick: () => set(q + '.kind', k) }, t); pw(q + '.kind', () => b.setAttribute('aria-pressed', String(get(q + '.kind') === k))); return b; }));
+  return [h('div.field', {}, h('label', {}, 'Kind'), pick, hint), h('div', {}, param('Strength', q + '.amount', lin(0, 1, .7, pct)), get(p + '.source.kind') === 'device' && check('Skip Windows’ own noise removal', q + '.raw', 'Takes the microphone as it is, so its sound isn’t cleaned twice. Not for Light.'))];
 }
 const DIRECT = 'Plays straight to the device, so nothing such as DTS changes the sound. Other apps can’t use the device by themselves meanwhile.';
 /** What to say about a mix whose sound Windows still changes on its way out, or nothing. */

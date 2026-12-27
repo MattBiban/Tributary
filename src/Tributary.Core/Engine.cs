@@ -11,10 +11,12 @@ public sealed class StripRt(StripState state)
 {
     public volatile StripState State = state; public volatile IAudioSource? Source; public string SourceError = "", SourceHint = "";
     public readonly float[] L = new float[Engine.Block], R = new float[Engine.Block];
-    public readonly Denoiser Denoise = new(); public readonly Biquad Hpf = new(); public float HpfFreq; public readonly Gate Gate = new(); public readonly Compressor Comp = new();
+    public readonly Denoiser Denoise = new(); /* Made by Engine.Prepare the first time it is needed. */ public volatile VoiceCleaner? Voice; public readonly Biquad Hpf = new(); public float HpfFreq; public readonly Gate Gate = new(); public readonly Compressor Comp = new();
     public readonly DeEsser Deess = new(); public readonly Equalizer Eq = new(); public readonly PitchShifter Pitch = new(); public readonly Limiter Limit = new(); public readonly Ducker Duck = new(); public readonly Tone Tone = new(); public readonly Position Position = new(); public readonly NoCentre NoCentre = new();
     public Ramp Windows, Trim, Fader; public readonly Ramp[] Sends = new Ramp[MixerState.BusCount]; public Ramp Rev, Dly, RevPre, DlyPre;
     public float PeakL, PeakR, KeyDb = -120; public volatile int BlockedSends; /* The part of it that is held back because the app is already heard there. */ public int Direct; /* Which recording track this input writes to, wherever it moves meanwhile. */ public volatile int Track = -1;
+    /// <summary>How long noise removal holds this input back, and whether this PC is too slow for the one that was chosen.</summary>
+    public float CleanMs => !State.Denoise.On ? 0 : Voice is { DelayMs: > 0 } v ? v.DelayMs : State.Denoise.Kind == DenoiseKind.Light || Slow ? 512 / 48f : 0; public bool Slow => State.Denoise is { On: true, Kind: not DenoiseKind.Light } d && Voice?.TooSlow(d.Kind == DenoiseKind.Best) == true;
     /* The place the open stream records from, for the feedback guard. */ public volatile string Open = ""; /* Captured per app, so before Windows' own volume. */ public volatile bool FromApps;
 }
 
@@ -49,9 +51,12 @@ public sealed class Engine : IDisposable
         var old = Strips; var next = s.Strips.Select(x => old.FirstOrDefault(o => o.State.Id == x.Id) is { } o ? Swap(o, x) : new StripRt(x)).ToArray();
         for (int i = 0; i < Buses.Length; i++) Buses[i].State = s.Buses[i];
         lock (_gate) { State = s; Strips = next; }
-        foreach (var o in old) if (!next.Contains(o)) { var src = o.Source; o.Source = null; src?.Dispose(); }
+        foreach (var o in old) if (!next.Contains(o)) { var src = o.Source; o.Source = null; src?.Dispose(); o.Voice?.Dispose(); }
         static StripRt Swap(StripRt o, StripState x) { o.State = x; return o; }
     }
+
+    /// <summary>Gets everything ready that ProcessBlock may not make itself. Control thread only.</summary>
+    public void Prepare() { foreach (var s in Strips) if (s.Voice == null && s.State.Denoise is { On: true, Kind: not DenoiseKind.Light }) { s.Voice = new(); if (!Strips.Contains(s)) s.Voice.Dispose(); } }
 
     /// <summary>Gives an input its audio. Returns false when that input was deleted in the meantime, so its stream never stays open unseen.</summary>
     public bool Attach(StripRt s, IAudioSource source) { lock (_gate) { if (!Strips.Contains(s)) return false; s.Source = source; return true; } }
@@ -139,7 +144,7 @@ public sealed class Engine : IDisposable
         Clean(l); Clean(r); s.Windows.Apply(s.FromApps ? WindowsGain : 1, l, r, Block);
         s.Trim.Apply(Db.Raw(p.Trim), l, r, Block);
         if (p.Mono) for (int i = 0; i < Block; i++) l[i] = r[i] = (l[i] + r[i]) * .5f;
-        s.NoCentre.Process(p.NoCentre, l, r, Block); s.Denoise.Process(p.Denoise, l, r, Block);
+        s.NoCentre.Process(p.NoCentre, l, r, Block); Denoise(s, p.Denoise, l, r);
         if (p.Hpf.On) { if (s.HpfFreq != p.Hpf.Freq) { s.HpfFreq = p.Hpf.Freq; s.Hpf.Set(BandType.HighPass, p.Hpf.Freq, 0, .707); } s.Hpf.Process(l, r, Block); }
         s.Gate.Process(p.Gate, l, r, Block); s.Pitch.Process(p.Pitch, l, r, Block); s.Tone.Process(p.Tone, l, r, Block); s.Eq.Process(p.Eq, l, r, Block);
         s.Deess.Process(p.Deess, l, r, Block); s.Comp.Process(p.Comp, l, r, Block); Saturator.Process(p.Drive, l, r, Block);
@@ -149,6 +154,11 @@ public sealed class Engine : IDisposable
         if (w != 1 || p.Pan != 0) for (int i = 0; i < Block; i++) { float m = (l[i] + r[i]) * .5f, d = (l[i] - r[i]) * .5f * w; l[i] = (m + d) * gl; r[i] = (m - d) * gr; }
         s.KeyDb = Db.FromLin(MathF.Max(Peak(l, 0), Peak(r, 0)));
     }
+    static void Denoise(StripRt s, DenoiseState d, float[] l, float[] r)
+    {
+        bool smart = d.On && d.Kind != DenoiseKind.Light, slow = s.Slow;
+        if (!slow) s.Voice?.Process(smart, d.Kind == DenoiseKind.Best, d.Amount, l, r, Block); s.Denoise.Process(d.On && (!smart || slow), d.Amount, l, r, Block);
+    }
     static float Peak(float[] x, float start) { float m = start; for (int i = 0; i < x.Length; i++) { float a = MathF.Abs(x[i]); if (a > m) m = a; } return m; }
     static void Clean(float[] x) { for (int i = 0; i < x.Length; i++) if (!(MathF.Abs(x[i]) < 64)) x[i] = 0; }
     public static float TakePeak(ref float f) => Interlocked.Exchange(ref f, 0);
@@ -157,6 +167,6 @@ public sealed class Engine : IDisposable
     {
         _stop = true; _watch?.Join(500); Master = null; Recorder.Dispose(); Player.Shutdown();
         foreach (var b in Buses) { var k = b.Sink; b.Sink = null; k?.Dispose(); }
-        foreach (var s in Strips) { var k = s.Source; s.Source = null; k?.Dispose(); }
+        foreach (var s in Strips) { var k = s.Source; s.Source = null; k?.Dispose(); s.Voice?.Dispose(); }
     }
 }

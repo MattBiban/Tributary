@@ -105,7 +105,7 @@ interface IAudioClient
 interface IAudioClient3
 {
     // The IAudioClient and IAudioClient2 slots come first; they are called through IAudioClient instead.
-    void S0(); void S1(); void S2(); void S3(); void S4(); void S5(); void S6(); void S7(); void S8(); void S9(); void S10(); void S11(); void S12(); void S13(); void S14();
+    void S0(); void S1(); void S2(); void S3(); void S4(); void S5(); void S6(); void S7(); void S8(); void S9(); void S10(); void S11(); void S12(); [PreserveSig] int SetClientProperties(IntPtr p); void S14();
     [PreserveSig] int GetSharedModeEnginePeriod(IntPtr fmt, out uint def, out uint fundamental, out uint min, out uint max);
     [PreserveSig] int GetCurrentSharedModeEnginePeriod(out IntPtr fmt, out uint cur);
     [PreserveSig] int InitializeSharedAudioStream(uint flags, uint period, IntPtr fmt, IntPtr session);
@@ -142,6 +142,8 @@ static class Client
         var en = (IMMDeviceEnumerator)Native.NewEnumerator(); Native.Check(en.GetDevice(id, out var dev), "Can't open device");
         Native.Check(dev.Activate(IidClient, 23, 0, out var o), "Can't open device"); return (IAudioClient)o;
     }
+    /// <summary>Asks for the sound as it comes, without the noise removal and other effects of Windows and the driver. Before the stream starts.</summary>
+    public static unsafe bool Raw(IAudioClient c) { int* p = stackalloc int[4]; p[0] = 16; p[1] = p[2] = 0; p[3] = 1; return c is IAudioClient3 c3 && c3.SetClientProperties((IntPtr)p) >= 0; }
     /// <summary>Captures one process and its children (Windows 10 2004 or later).</summary>
     public static unsafe IAudioClient ForProcess(int pid)
     {

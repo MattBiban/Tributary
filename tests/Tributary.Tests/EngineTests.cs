@@ -165,7 +165,8 @@ public class EngineTests
     public void ProcessingNeverAllocatesAndIsFast()
     {
         var (e, s, _) = Make(16);
-        foreach (var x in s.Strips) { x.Denoise.On = x.Hpf.On = x.Gate.On = x.Comp.On = x.Deess.On = x.Eq.On = x.Duck.On = true; x.Duck.Key = s.Strips[0].Id; x.Tone = new() { Bass = 3, Mid = -2, Treble = 4 }; x.Depth = .5f; x.NoCentre = true; x.Pitch = 3; x.Drive = .5f; x.Limit.On = true; x.Reverb = x.Delay = .5f; Array.Fill(x.Sends, true); foreach (var b in x.Eq.Bands) b.Gain = 3; }
+        foreach (var x in s.Strips) { x.Denoise.On = x.Hpf.On = x.Gate.On = x.Comp.On = x.Deess.On = x.Eq.On = x.Duck.On = true; x.Duck.Key = s.Strips[0].Id; x.Tone = new() { Bass = 3, Mid = -2, Treble = 4 }; x.Depth = .5f; x.NoCentre = true; x.Pitch = 3; x.Drive = .5f; x.Limit.On = true; x.Reverb = x.Delay = .5f; Array.Fill(x.Sends, true); foreach (var b in x.Eq.Bands) b.Gain = 3; x.Denoise.Kind = DenoiseKind.Light; }
+        s.Strips[0].Denoise.Kind = DenoiseKind.Best; s.Strips[1].Denoise.Kind = DenoiseKind.Quick; e.Prepare(); while (e.Strips[0].Voice?.Idle != true || e.Strips[1].Voice?.Idle != true) Thread.Sleep(5); Assert.Null(e.Strips[2].Voice);
         foreach (var b in s.Buses) { b.Eq.On = b.Comp.On = true; b.DelayMs = 100; foreach (var x in b.Eq.Bands) x.Gain = 2; }
         s.Settings.Listen = 6; Go(e, 3000); long a = GC.GetAllocatedBytesForCurrentThread(); Go(e, 2000); Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - a); Assert.True(e.CpuLoad < .6, $"load {e.CpuLoad:P0}");
     }

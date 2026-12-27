@@ -36,14 +36,14 @@ static class Program
         // The token persists so Stream Deck style integrations keep working after a restart.
         string tokenFile = Path.Combine(data, "api-token.txt"), token = Arg(args, "--token") ?? (File.Exists(tokenFile) ? File.ReadAllText(tokenFile).Trim() : "");
         if (token == "") File.WriteAllText(tokenFile, token = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)));
-        using var ctl = new Controller(data); ctl.OpenTarget = Open;
+        using var ctl = new Controller(data); ctl.OpenTarget = Open; if (Arg(args, "--updates") is { } feed) { ctl.Updates.Feed = feed; ctl.Updates.Files = new Uri(feed).GetLeftPart(UriPartial.Authority) + "/"; } // For tools/installer-check.ps1.
         // A crash still unplugs the virtual devices first. Leaving that to the driver is how its rarer faults come up.
         AppDomain.CurrentDomain.UnhandledException += (_, e) => { try { File.WriteAllText(Path.Combine(data, "crash.txt"), $"{DateTime.Now:u}\n{e.ExceptionObject}"); } catch { } ctl.Virtual.Leave(2000); };
         // Development runs pass --data and must not touch what starts with Windows.
         if (Arg(args, "--data") == null) { ctl.Autostart = Autostart; if (ctl.State.Settings.StartWithWindows) KeepAutostart(); }
         using var srv = new Server(ctl, Arg(args, "--ui") ?? Path.Combine(AppContext.BaseDirectory, "ui"), int.TryParse(Arg(args, "--port"), out int p) ? p : 47800, token); ctl.Start();
         one.On("quit", () => (ctl.Quit ?? throw new InvalidOperationException())());
-        void Open(string what) => Process.Start(new ProcessStartInfo(what switch { "volume" => "ms-settings:apps-volume", "privacy" => "ms-settings:privacy-microphone", "sound" => "ms-settings:sound", _ => ctl.RecordFolder }) { UseShellExecute = true });
+        void Open(string what) => Process.Start(new ProcessStartInfo(what switch { "volume" => "ms-settings:apps-volume", "privacy" => "ms-settings:privacy-microphone", "sound" => "ms-settings:sound", "release" => ctl.Updates.Page, _ => ctl.RecordFolder }) { UseShellExecute = true });
         if (args.Contains("--headless")) { File.WriteAllText(Path.Combine(data, "url.txt"), srv.Url); using var end = new ManualResetEventSlim(); ctl.Quit = end.Set; end.Wait(int.TryParse(Arg(args, "--seconds"), out int s) ? s * 1000 : Timeout.Infinite); return 0; }
         ApplicationConfiguration.Initialize(); var form = new MainForm(ctl, srv.Url, data, args.Contains("--minimized")); one.On("show", () => form.BeginInvoke(form.Restore)); Application.Run(form); return 0;
     }

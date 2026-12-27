@@ -12,7 +12,7 @@ const got = {
   },
   patch(m) { put(m.path, m.value); if (/^settings\.(record|midi|volume|start|replay)/.test(m.path) && page === 'settings' && !busy() || /^player\./.test(m.path) && page === 'sounds') renderPage(); if (/^settings\.(listen|replay$)/.test(m.path)) topbar(); if (/^strips\.\d+\.(source\.kind|color)$/.test(m.path)) redraw(); },
   devices(m) { devices = m.devices; fire('apps'); if (S && !S.settings.setupDone) setup(); else if (S && !busy()) { renderPage(); renderCard(); } },
-  status(m) { const was = JSON.stringify(status.virtual); status = m; fire('status'); wake(); if (was !== JSON.stringify(m.virtual)) { if (S && page === 'settings' && !busy()) renderPage(); if ($('#dlg').open && $('#dlg').dataset.setup) setup(true); } }
+  status(m) { const was = JSON.stringify(status.virtual); status = m; fire('status'); showUpdate(); wake(); if (was !== JSON.stringify(m.virtual)) { if (S && page === 'settings' && !busy()) renderPage(); if ($('#dlg').open && $('#dlg').dataset.setup) setup(true); } }
 };
 /** True while the user is typing or choosing something, so a refresh would interrupt them. */
 const busy = () => ['#page', '#card'].some(x => $(x).contains(document.activeElement)) && document.activeElement.matches('input,select') || !!document.querySelector('.held');

@@ -1,3 +1,4 @@
+using System.Numerics;
 namespace Tributary.Dsp;
 
 public sealed class Gate
@@ -68,34 +69,60 @@ public sealed class DeEsser
     }
 }
 
-/// <summary>Lookahead brick-wall limiter. Sliding minimum followed by a box average of the same length cannot overshoot.</summary>
+/// <summary>
+/// Lookahead brick-wall limiter for the true peak. A sliding minimum followed by a box average of the same length cannot overshoot.
+/// </summary>
 public sealed class Limiter
 {
-    public const int Look = 96;
-    readonly float[] _dl = new float[Look], _dr = new float[Look], _box = new float[Look], _qv = new float[Look + 1]; readonly long[] _qt = new long[Look + 1];
-    int _head, _count, _p; long _t; double _sum = Look; float _rel = 1; public float Reduction;
+    public const int Look = 96; const int Taps = 16, Win = Look - Taps / 2; static readonly float[] Between = Build();
+    readonly float[] _dl = new float[Look], _dr = new float[Look], _box = new float[Win], _qv = new float[Win + 2], _hl = new float[Taps - 1 + Engine.Block], _hr = new float[Taps - 1 + Engine.Block], _pk = new float[Engine.Block]; readonly long[] _qt = new long[Win + 2];
+    int _head, _count, _p, _b; long _t; double _sum = Win; float _rel = 1; public float Reduction;
     public Limiter() => Array.Fill(_box, 1);
     bool _in;
     /// <summary>For optional use on an input: adds no delay at all while it is off.</summary>
     public void Insert(bool on, float ceilingDb, float[] l, float[] r, int n)
     {
         if (!on) { _in = false; Reduction = 0; return; }
-        if (!_in) { _in = true; Array.Clear(_dl); Array.Clear(_dr); Array.Fill(_box, 1); _sum = Look; _rel = 1; _head = _count = _p = 0; }
+        if (!_in) { _in = true; Array.Clear(_dl); Array.Clear(_dr); Array.Clear(_hl); Array.Clear(_hr); Array.Fill(_box, 1); _sum = Win; _rel = 1; _head = _count = _p = _b = 0; }
         Process(true, ceilingDb, l, r, n);
+    }
+    /// <summary>The weights that give the wave a quarter, half and three quarters of the way between two samples.</summary>
+    static float[] Build()
+    {
+        var t = new float[3 * Taps];
+        for (int p = 0; p < 3; p++)
+        {
+            double sum = 0; for (int k = 0; k < Taps; k++) { double x = k - (Taps / 2 - 1) - (p + 1) / 4.0, v = Math.Sin(Math.PI * x) / (Math.PI * x) * DriftReader.Kaiser(x / (Taps / 2), 5); t[p * Taps + k] = (float)v; sum += v; }
+            for (int k = 0; k < Taps; k++) t[p * Taps + k] /= (float)sum;
+        }
+        return t;
+    }
+    /// <summary>The highest point of the wave around each sample, between the samples too. That is what a converter plays, and it can be 3 dB above them.</summary>
+    void Peaks(float[] h, float[] x, int n)
+    {
+        Array.Copy(x, 0, h, Taps - 1, n); int i = 0, vc = Vector<float>.Count;
+        for (; i < n; i += vc)
+        {
+            if (i + vc > n) { if (n < vc) { for (; i < n; i++) { float m = MathF.Abs(h[i + Taps / 2 - 1]); for (int p = 0; p < 3; p++) { float y = 0; for (int k = 0; k < Taps; k++) y += Between[p * Taps + k] * h[i + k]; m = MathF.Max(m, MathF.Abs(y)); } _pk[i] = MathF.Max(_pk[i], m); } break; } i = n - vc; }
+            var top = Vector.Max(new Vector<float>(_pk, i), Vector.Abs(new Vector<float>(h, i + Taps / 2 - 1)));
+            for (int p = 0; p < 3; p++) { Vector<float> y = default; for (int k = 0; k < Taps; k++) y += new Vector<float>(h, i + k) * Between[p * Taps + k]; top = Vector.Max(top, Vector.Abs(y)); }
+            top.CopyTo(_pk, i);
+        }
+        Array.Copy(h, n, h, 0, Taps - 1);
     }
     public void Process(bool on, float ceilingDb, float[] l, float[] r, int n)
     {
-        float c = Db.Raw(ceilingDb), rc = Db.Coef(80), low = 1;
+        float c = Db.Raw(ceilingDb), rc = Db.Coef(80), low = 1; Array.Clear(_pk, 0, n); Peaks(_hl, l, n); Peaks(_hr, r, n);
         for (int i = 0; i < n; i++, _t++)
         {
-            float pk = MathF.Max(MathF.Abs(l[i]), MathF.Abs(r[i])), want = on && pk > c ? c / pk : 1;
-            while (_count > 0 && _qv[(_head + _count - 1) % (Look + 1)] >= want) _count--;
-            int tail = (_head + _count++) % (Look + 1); _qv[tail] = want; _qt[tail] = _t;
-            while (_qt[_head] <= _t - Look) { _head = (_head + 1) % (Look + 1); _count--; }
+            // The peaks come in half a filter late, so the window over them is that much shorter than the delay.
+            float pk = _pk[i], want = on && pk > c ? c / pk : 1;
+            while (_count > 0 && _qv[(_head + _count - 1) % (Win + 2)] >= want) _count--;
+            int tail = (_head + _count++) % (Win + 2); _qv[tail] = want; _qt[tail] = _t;
+            while (_qt[_head] < _t - Win) { _head = (_head + 1) % (Win + 2); _count--; }
             float min = _qv[_head]; _rel = min < _rel ? min : _rel + (min - _rel) * rc;
-            _sum += _rel - _box[_p]; _box[_p] = _rel;
-            float g = (float)(_sum / Look), ol = _dl[_p], or = _dr[_p]; _dl[_p] = l[i]; _dr[_p] = r[i];
-            if (++_p == Look) { _p = 0; double z = 0; foreach (var v in _box) z += v; _sum = z; }
+            _sum += _rel - _box[_b]; _box[_b] = _rel; if (++_b == Win) { _b = 0; double z = 0; foreach (var v in _box) z += v; _sum = z; }
+            float g = (float)(_sum / Win), ol = _dl[_p], or = _dr[_p]; _dl[_p] = l[i]; _dr[_p] = r[i]; if (++_p == Look) _p = 0;
             if (g < low) low = g;
             l[i] = ol * g; r[i] = or * g;
             if (on) { l[i] = Math.Clamp(l[i], -c, c); r[i] = Math.Clamp(r[i], -c, c); }

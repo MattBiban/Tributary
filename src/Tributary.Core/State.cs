@@ -14,7 +14,14 @@ public enum ViewKind { Scene, Stream }
 public enum BandType { Bell, LowShelf, HighShelf, LowPass, HighPass, Notch }
 
 public sealed class SourceState { public SourceKind Kind; public string Id = ""; public string Label = ""; }
-public sealed class DenoiseState { public bool On; [Range(0, 1)] public float Amount = .7f; }
+/// <summary>Best and Quick know a voice from everything else, and hold it back for about 70 and 30 ms. Light only takes out steady noise, within 11 ms and with hardly any work.</summary>
+public enum DenoiseKind { Best, Quick, Light }
+public sealed class DenoiseState
+{
+    public bool On; public DenoiseKind Kind; [Range(0, 1)] public float Amount = .7f; /* Take the microphone before Windows and its driver clean it. */ public bool Raw = true;
+    /// <summary>What was cleaned once, badly, can't be cleaned well again. So the microphone comes untouched, but only while a network looks after it.</summary>
+    internal bool WantsRaw => On && Raw && Kind != DenoiseKind.Light;
+}
 public sealed class HpfState { public bool On; [Range(20, 500)] public float Freq = 80; }
 public sealed class GateState
 {
@@ -97,7 +104,7 @@ public sealed class SettingsState
     /// <summary>Holds more sound back, for devices that crackle with the shortest delay.</summary>
     public bool ExtraBuffer; public bool CloseToTray = true; public bool Midi = true; public bool Replay; [Range(0, 7)] public int ReplayBus;
     public bool[] RecordBuses = [true, false, false, false, false, false, false, false]; public bool RecordStrips; public bool SetupDone;
-    public string RecordFolder = "";
+    public string RecordFolder = ""; /* Look on GitHub once a day whether there is a newer Tributary. */ public bool Updates = true;
     /// <summary>Mix heard on A1 instead of its own, or -1. Never survives a restart.</summary>
     [Range(-1, 7)] public int Listen = -1;
     public bool StartWithWindows; public bool VolumeKeys; [Range(0, 7)] public int VolumeBus;

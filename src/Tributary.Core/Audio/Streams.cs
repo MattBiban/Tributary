@@ -7,19 +7,21 @@ namespace Tributary.Audio;
 public sealed unsafe class CaptureStream : IAudioSource
 {
     readonly StereoFifo _fifo = new(); readonly DriftReader _reader; readonly Thread _t; readonly ManualResetEventSlim _ready = new(); volatile bool _stop; int _chunk = 480;
-    public bool Faulted { get; private set; } public string Error { get; private set; } = ""; public long Underruns => _reader.Underruns; public float LatencyMs => (_reader.Target + 16) / 48f;
-    public CaptureStream(SourceKind kind, string deviceId, int pid, bool quick)
+    public bool Faulted { get; private set; } public string Error { get; private set; } = ""; public long Underruns => _reader.Underruns; public float LatencyMs => (_reader.Target + DriftReader.Lag) / 48f;
+    /// <param name="raw">Takes a microphone without the effects of Windows and its driver.</param>
+    public CaptureStream(SourceKind kind, string deviceId, int pid, bool quick, bool raw = false)
     {
         bool gappy = kind != SourceKind.Device; _reader = new DriftReader(_fifo, gappy ? 1080 : 780, gappy, quick);
-        _t = new Thread(() => Run(kind, deviceId, pid, quick)) { IsBackground = true, Name = $"Capture {kind}" }; _t.Start(); _ready.Wait(4000);
+        _t = new Thread(() => Run(kind, deviceId, pid, quick, raw)) { IsBackground = true, Name = $"Capture {kind}" }; _t.Start(); _ready.Wait(4000);
     }
-    void Run(SourceKind kind, string id, int pid, bool quick)
+    void Run(SourceKind kind, string id, int pid, bool quick, bool raw)
     {
         IntPtr mm = 0; IAudioClient? c = null; using var ev = new AutoResetEvent(false);
         try
         {
-            c = kind == SourceKind.App ? Client.ForProcess(pid) : Client.ForDevice(id);
-            int ch = Client.Init(c, kind == SourceKind.Device ? 0 : Client.Loopback, quick, ev, out _, kind == SourceKind.App ? 200000 : 0);
+            c = kind == SourceKind.App ? Client.ForProcess(pid) : Client.ForDevice(id); int ch; raw = raw && Client.Raw(c);
+            try { ch = Client.Init(c, kind == SourceKind.Device ? 0 : Client.Loopback, quick, ev, out _, kind == SourceKind.App ? 200000 : 0); }
+            catch (AudioException) when (raw) { Marshal.ReleaseComObject(c); c = null; c = Client.ForDevice(id); ch = Client.Init(c, 0, quick, ev, out _); }
             Native.Check(c.GetService(typeof(IAudioCaptureClient).GUID, out var o), "Can't start device"); var cap = (IAudioCaptureClient)o;
             float[] l = new float[8192], r = new float[8192]; mm = Native.ProAudio(); Native.Check(c.Start(), "Can't start device"); _ready.Set();
             while (!_stop)

@@ -3,6 +3,8 @@
     <OutputType>WinExe</OutputType><UseWindowsForms>true</UseWindowsForms><AssemblyName>Tributary</AssemblyName><RootNamespace>Tributary.App</RootNamespace>
     <ApplicationIcon>tributary.ico</ApplicationIcon><ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- The setup puts a .NET of its own into this folder on a PC that has none. Only the published Tributary.exe looks there. -->
+    <AppHostDotNetSearch>AppRelative;Global</AppHostDotNetSearch><AppHostRelativeDotNet>dotnet</AppHostRelativeDotNet>
     <!-- Relative on purpose: the SDK's copy step fails when the full path contains an apostrophe. -->
     <PublishDir>..\..\dist\Tributary\</PublishDir>
   </PropertyGroup>

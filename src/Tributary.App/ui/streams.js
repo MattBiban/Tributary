@@ -1,7 +1,7 @@
 'use strict';
 /* The sound itself, running from where it is made to whoever hears it. A stream is as thick as its volume, and the
    bright part inside it is what plays: loudness leaves the sound on the left and arrives on the right a moment later. */
-const LONG = 256, STEPS = 48, past = new Map(), wide = new Map(), still = matchMedia('(prefers-reduced-motion:reduce)');
+const LONG = 256, STEPS = 48, past = new Map(), wide = new Map(), shine = new Map(), still = matchMedia('(prefers-reduced-motion:reduce)');
 let head = 0, clock60 = 0, awake = 0, places = null, streams = [], over = null, pulling = null, tip = null, INK = {};
 /** Draws again for a moment, after something changed. Without sound or change, nothing is drawn. */
 const wake = () => awake = performance.now() + 900;
@@ -18,8 +18,9 @@ function listenIn(dt, fresh) {
   for (const s of S.strips) { const r = ring(s.id); for (let k = 1; k <= n; k++) { r.now += (r.goal - r.now) * (r.goal > r.now ? .3 : .13); r.v[(head + k) % LONG] = r.now; } loud ||= r.now > .004; }
   head = (head + n) % LONG; if (loud) awake = Math.max(awake, performance.now() + 2200); if (past.size > S.strips.length + 8) for (const id of past.keys()) if (!S.strips.some(s => s.id === id)) past.delete(id);
 }
-function ribbon(g, q, half, rgb, alpha, from) {
-  const { x0, x1, a, b } = q, X = t => x0 + (x1 - x0) * t, Y = t => a + (b - a) * smooth(t); g.beginPath(); for (let k = 0; k <= STEPS; k++) g.lineTo(X(k / STEPS), Y(k / STEPS) - half(k / STEPS)); for (let k = STEPS; k >= 0; k--) g.lineTo(X(k / STEPS), Y(k / STEPS) + half(k / STEPS));
+/** up and down say which part of the band to fill: 1 and 1 is all of it, measured in half widths from its middle. */
+function ribbon(g, q, half, rgb, alpha, from, up = 1, down = 1) {
+  const { x0, x1, a, b } = q, X = t => x0 + (x1 - x0) * t, Y = t => a + (b - a) * smooth(t); g.beginPath(); for (let k = 0; k <= STEPS; k++) g.lineTo(X(k / STEPS), Y(k / STEPS) - up * half(k / STEPS)); for (let k = STEPS; k >= 0; k--) g.lineTo(X(k / STEPS), Y(k / STEPS) + down * half(k / STEPS));
   const c = g.createLinearGradient(x0, 0, x1, 0); c.addColorStop(0, `rgba(${from},0)`); c.addColorStop(.035, `rgba(${from},${alpha})`); c.addColorStop(.3, `rgba(${rgb},${alpha})`); c.addColorStop(1, `rgba(${rgb},${alpha})`); g.fillStyle = c; g.fill();
 }
 function drawStreams(dt, fresh) {
@@ -34,11 +35,14 @@ function drawStreams(dt, fresh) {
   outs.forEach((e, n) => { e.style.transform = `translateY(${places[list[n]].toFixed(1)}px) translateY(-50%)`; }); if (more) { const n = list.length - 1; more.style.transform = `translateY(${Math.min(H - 46, places[list[n]] + size[n] / 2 + 26).toFixed(1)}px)`; }
   if (list.some(b => Math.abs(want[b] - places[b]) > .3)) wake();
 
+  const light = (k, goal) => { const l = shine.get(k) ?? goal, v = still.matches || Math.abs(goal - l) < .01 ? goal : l + (goal - l) * calm; shine.set(k, v); return v; };
   streams = []; list.forEach((b, n) => { let y = places[b] - total[n] * k / 2; S.strips.forEach((s, i) => { const w = W[n][i] * k; if (w < .3) return; streams.push({ i, b, x0, x1, a: ys[i], b1: y + w / 2, w }); y += w + k; }); });
   const mark = pulling ? { kind: 'strips', i: pulling.i } : over ? null : hot || (card ? sel : null), lit = q => over ? q.i === over.i && q.b === over.b : !mark || (mark.kind === 'strips' ? q.i === mark.i : q.b === mark.i), solo = S.strips.some(s => s.solo); streams.sort((p, q) => lit(p) - lit(q));
   for (const q of streams) {
-    const s = S.strips[q.i], st = status.strips[q.i], held = st?.blocked >> q.b & 1, dry = s.mute || S.buses[q.b].mute || held || solo && !s.solo && q.b < 5, nobody = !reaches(q.b), rgb = dry ? INK.off : q.b > 4 ? INK.orange : INK.pink, f = lit(q) ? 1 : .2, r = ring(s.id), line = { x0: q.x0, x1: q.x1, a: q.a, b: q.b1 };
+    const s = S.strips[q.i], st = status.strips[q.i], held = st?.blocked >> q.b & 1, dry = s.mute || S.buses[q.b].mute || held || solo && !s.solo && q.b < 5, nobody = !reaches(q.b), rgb = dry ? INK.off : q.b > 4 ? INK.orange : INK.pink, f = light(s.id + q.b, lit(q) ? 1 : .2), r = ring(s.id), line = { x0: q.x0, x1: q.x1, a: q.a, b: q.b1 };
     ribbon(g, line, () => q.w / 2, rgb, (dry ? .12 : .15) * f, dry ? INK.off : INK.foam); if (!dry && !nobody) ribbon(g, line, t => q.w / 2 * flow(r, t), rgb, (q.b > 4 ? .66 : .82) * f, INK.foam);
+    // Light from above, as on the rest of the metal. It lies inside the band and only where sound passes.
+    if (!dry && !nobody && q.w > 5) ribbon(g, line, t => q.w / 2 * flow(r, t), '255,255,255', .17 * f, '255,255,255', .78, -.22);
   }
   // The mouth of a mix: every stream that reaches it, taken together.
   list.forEach((b, n) => { const v = total[n] * k; if (v < 2) return; const live = M?.b[b] ? clamp(fade.to(Math.max(M.b[b][0], M.b[b][1])) / FULL, 0, 1) : 0; g.fillStyle = `rgba(${S.buses[b].mute || !reaches(b) ? INK.off : b > 4 ? INK.orange : INK.pink},${S.buses[b].mute ? .5 : .5 + .5 * live})`; g.beginPath(); g.roundRect(x1 + 5, places[b] - v / 2, 4, v, 2); g.fill(); });

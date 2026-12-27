@@ -13,7 +13,7 @@ public sealed class Controller : IDisposable
     public event Action<string, object?>? Broadcast;
     /// <summary>Desktop window only: shows a file dialog. Argument is "sound", "sounds", "import" or "export".</summary>
     public Func<string, string[]?>? PickFile; public Action<string>? OpenTarget; public Action<bool>? Autostart; /* Closes the app the normal way, which also unplugs the virtual devices properly. */ public Action? Quit;
-    public readonly VirtualHub Hub = new(); public readonly VirtualDriver Virtual;
+    public readonly VirtualHub Hub = new(); public readonly VirtualDriver Virtual; public readonly Updater Updates;
     readonly string _dir; readonly object _lock = new(); readonly Thread _loop; readonly AutoResetEvent _wake = new(false); readonly object _saving = new(); volatile bool _stop; int _restart; long _dirty; string _status = "";
     /* Inputs removed since the last scene change, newest on top, for Undo. */ readonly Stack<(StripState strip, int at)> _removed = new();
     readonly Fft _fft = new(2048); readonly float[] _re = new float[2048], _im = new float[2048];
@@ -22,7 +22,7 @@ public sealed class Controller : IDisposable
 
     public Controller(string dataDir)
     {
-        _dir = dataDir; Directory.CreateDirectory(SceneDir); LoadPresets(); State = Load(Path.Combine(_dir, "state.json")); Engine = new Engine(State); Devices = new DeviceManager(Engine); Bindings = new Bindings(this);
+        _dir = dataDir; Updates = new(dataDir) { Changed = () => _wake.Set() }; Directory.CreateDirectory(SceneDir); LoadPresets(); State = Load(Path.Combine(_dir, "state.json")); Engine = new Engine(State); Devices = new DeviceManager(Engine); Bindings = new Bindings(this);
         State.Settings.Listen = -1; Virtual = new VirtualDriver(Hub, dataDir) { Changed = () => _wake.Set(), Chosen = (input, role) => (input, role == 2) switch { (false, false) => State.Settings.PlayHere, (true, false) => State.Settings.RecordHere, (false, true) => State.Settings.CallPlayHere, _ => State.Settings.CallRecordHere } }; Virtual.Real = Devices.Real; Devices.Hub = Hub; Devices.Woken = () => _wake.Set(); MoreMics();
         Engine.Player.Next = NextFile; Engine.Player.Failed = Engine.Recorder.Failed = m => Send(Msg("error", m));
         Engine.Recorder.SetReplay(State.Settings.Replay, State.Settings.ReplayBus);
@@ -64,7 +64,7 @@ public sealed class Controller : IDisposable
             try
             {
                 if (Environment.TickCount64 >= scan) { scan = Environment.TickCount64 + 1500; var last = (State.Settings.LastOutput, State.Settings.LastInput); if (Devices.RefreshDevices()) Send(DevicesJson()); Learn(); if (last != (State.Settings.LastOutput, State.Settings.LastInput)) Touch(); }
-                Devices.Reconcile(Interlocked.Exchange(ref _restart, 0) != 0); Virtual.Check();
+                Engine.Prepare(); Devices.Reconcile(Interlocked.Exchange(ref _restart, 0) != 0); Virtual.Check(); Updates.Tick(State.Settings.Updates);
                 var st = StatusJson(); if (st != _status) { _status = st; Send(st); }
                 if (_dirty != 0 && Environment.TickCount64 - _dirty > 800) Save();
             }
@@ -80,8 +80,9 @@ public sealed class Controller : IDisposable
     public string DevicesJson() => J(new { t = "devices", devices = Devices.Devices });
     public string StatusJson() => J(new
     {
-        t = "status", strips = Engine.Strips.Select(s => new { ok = s.Source != null, error = s.SourceError, hint = s.SourceHint, blocked = s.BlockedSends & 255, direct = s.Direct, dry = s.BlockedSends >> 8 != 0, latency = Math.Round(s.Source?.LatencyMs ?? 0), gaps = s.Source?.Underruns ?? 0 }),
+        t = "status", strips = Engine.Strips.Select(s => new { ok = s.Source != null, error = s.SourceError, hint = s.SourceHint, blocked = s.BlockedSends & 255, direct = s.Direct, dry = s.BlockedSends >> 8 != 0, latency = Math.Round((s.Source?.LatencyMs ?? 0) + s.CleanMs), slow = s.Slow, gaps = (s.Source?.Underruns ?? 0) + (s.Voice?.Late ?? 0) }),
         buses = Engine.Buses.Select(b => new { ok = b.Sink != null, error = b.SinkError, master = b.Sink != null && Engine.Master == b.Sink, latency = Math.Round(b.Sink?.LatencyMs ?? 0), gaps = b.Sink?.Underruns ?? 0, direct = b.Sink is RenderStream { Direct: true }, refused = b.Sink is RenderStream { Refused: not 0 } no ? $"0x{no.Refused:X8}" : "", effects = b.Sink is RenderStream { Effects: true }, rate = (b.Sink as RenderStream)?.Rate ?? 0, rates = (b.Sink as RenderStream)?.Rates ?? [] }), midi = Bindings.MidiNames,
+        update = new { phase = Updates.Phase, message = Updates.Message, percent = Updates.Percent, version = Updates.Newest?.ToString() ?? "", current = Updater.Current.ToString(), ready = Updates.Ready },
         @virtual = new { phase = Virtual.Phase, message = Virtual.Message, safe = Virtual.TaskOff, ports = Hub.Ports.Where(p => p.Wanted || p.Connected).Select(p => new { key = p.Usb.Key, on = p.Connected, recording = p.Usb.Recording }) }
     });
     readonly Dictionary<string, JsonElement> _presets = [];
@@ -217,10 +218,12 @@ public sealed class Controller : IDisposable
             case "learn": Bindings.Learn = c.GetProperty("on").GetBoolean() ? t => Send(new JsonObject { ["t"] = "learn", ["trigger"] = t }.ToJsonString()) : null; return null;
             case "tap": Engine.SpectrumTap = c.GetProperty("n").GetInt32(); return null;
             case "loudnessReset": Engine.Buses[Int(c, "i", MixerState.BusCount)].Loudness.Reset(); return null;
+            case "updateCheck": _ = Updates.Check(true); return null;
+            case "updateInstall": if (Engine.Recorder.Active) throw new InvalidOperationException("Stop the recording first. Updating closes Tributary for a moment."); _ = Updates.Install(); return null;
             case "quit": Quit?.Invoke(); return null;
             case "restart": Interlocked.Exchange(ref _restart, 1); _wake.Set(); return null;
             case "open":
-                var what = Str(c, "what"); if (what is not ("volume" or "sound" or "recordings" or "privacy")) throw new ArgumentException("Unknown target");
+                var what = Str(c, "what"); if (what is not ("volume" or "sound" or "recordings" or "privacy" or "release")) throw new ArgumentException("Unknown target");
                 if (what == "recordings") Directory.CreateDirectory(RecordFolder); OpenTarget?.Invoke(what); return null;
             default: throw new ArgumentException("Unknown command");
         }

@@ -1,6 +1,6 @@
 namespace Tributary.Dsp;
 
-/// <summary>Spectral noise suppressor: tracks the noise floor per bin and applies a smoothed Wiener gain. Adds 512 samples (10.7 ms) while on.</summary>
+/// <summary>The light noise removal: tracks the noise floor per bin and applies a smoothed Wiener gain. Adds 512 samples (10.7 ms) while on.</summary>
 public sealed class Denoiser
 {
     const int N = 512, H = 256, B = N / 2 + 1; static readonly Fft F = new(N); static readonly float[] W = MakeWin();
@@ -13,14 +13,14 @@ public sealed class Denoiser
         for (int c = 0; c < 2; c++) { Array.Clear(_in[c]); Array.Clear(_ola[c]); Array.Clear(_out[c]); }
         Array.Clear(_prev); Array.Clear(_ps); Array.Fill(_min, float.MaxValue); Array.Fill(_noise, 1e-9f); _p = _frames = 0;
     }
-    public void Process(DenoiseState s, float[] l, float[] r, int n)
+    public void Process(bool on, float amount, float[] l, float[] r, int n)
     {
-        if (!s.On) { _was = false; return; }
+        if (!on) { _was = false; return; }
         if (!_was) { Reset(); _was = true; }
         for (int i = 0; i < n; i++)
         {
             _in[0][H + _p] = l[i]; _in[1][H + _p] = r[i]; l[i] = _out[0][_p]; r[i] = _out[1][_p];
-            if (++_p == H) { _p = 0; Frame(s.Amount); }
+            if (++_p == H) { _p = 0; Frame(amount); }
         }
     }
     void Frame(float amount)

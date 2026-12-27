@@ -5,9 +5,10 @@ Tributary itself is under the MIT License, see `LICENSE`. It uses the work of ot
 | What | Used for | Licence | How it reaches you |
 |---|---|---|---|
 | [NAudio](https://github.com/naudio/NAudio) 2.2.1 | Windows audio and MIDI | MIT, below | In the app |
-| [.NET 10](https://github.com/dotnet/runtime) | Runs the app | MIT, in `licenses` of the installed app | In the setup file |
+| [.NET 10](https://github.com/dotnet/runtime) | Runs the app | MIT, in `dotnet` of the installed app | Downloaded from Microsoft by the setup, only where it is missing |
 | [Microsoft Edge WebView2 SDK](https://www.nuget.org/packages/Microsoft.Web.WebView2) | The window | BSD-style, in `licenses` of the installed app | In the app |
-| Microsoft Edge WebView2 Runtime | Draws the interface | Microsoft's own terms | In the setup file, installed only where it is missing |
+| Microsoft Edge WebView2 Runtime | Draws the interface | Microsoft's own terms | Downloaded from Microsoft by the setup, only where it is missing |
+| [DPDFNet](https://github.com/ceva-ip/DPDFNet) by Ceva, `dpdfnet2_48khz_hr` | Noise removal, Best and Quick | Apache License 2.0, in `src/Tributary.Core/Dsp/voice-LICENSE.txt` | In the app. Changed: `tools/voice-model/convert.py` rounds the large matrices to 16 bits and reorders them. The code that runs it is Tributary's own |
 | [Funnel Sans](https://github.com/Dicotype/Funnel) | Lettering in Stream view | SIL Open Font License 1.1, in `src/Tributary.App/ui/FunnelSans-OFL.txt` | In the app |
 | [usbip-win2](https://github.com/vadimgrn/usbip-win2) 0.9.8.1 | Driver behind Speakers (Tributary) and Microphone (Tributary) | BSD 2-Clause | Not included. Downloaded from its own release page if you choose to install the device |
 

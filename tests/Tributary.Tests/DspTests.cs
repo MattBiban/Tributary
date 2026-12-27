@@ -90,6 +90,30 @@ public class DspTests
         Assert.All(o, v => Assert.True(MathF.Abs(v) <= c + 1e-6f));
         var q = new Limiter(); var g = Sine(200, -10); var o2 = Run(50, g, (l, r) => q.Process(true, -1, l, r, B)).l; for (int i = Limiter.Look; i < o2.Length; i++) Assert.Equal(g(i - Limiter.Look), o2[i], 4);
     }
+    /// <summary>The highest point of the wave, looked up at eight places between any two samples.</summary>
+    static double TruePeak(float[] x, int from)
+    {
+        double top = 0; for (int i = from + 32; i < x.Length - 32; i++) for (int p = 0; p < 8; p++) { double y = 0; for (int k = -31; k <= 32; k++) { double d = k - p / 8.0; y += x[i + k] * (d == 0 ? 1 : Math.Sin(Math.PI * d) / (Math.PI * d) * (.5 + .5 * Math.Cos(Math.PI * d / 33))); } top = Math.Max(top, Math.Abs(y)); }
+        return top;
+    }
+    [Theory, InlineData(12000, .785), InlineData(16000, .52), InlineData(997, 0)]
+    public void LimiterHoldsTheWaveAndNotOnlyTheSamples(double hz, double phase)
+    {
+        // At 12 kHz the samples can all miss the peaks by 3 dB. A converter still plays them.
+        var lim = new Limiter(); var x = Run(60, i => (float)(Math.Sin(2 * Math.PI * hz * i / 48000 + phase) * 1.2), (l, r) => lim.Process(true, -1, l, r, B)).l; Assert.InRange(TruePeak(x, 2400), Db.Raw(-1.3f), Db.Raw(-.9f));
+        // Loud noise with everything up to 20 kHz.
+        var q = new Limiter(); var rnd = new Random(3); var f = new Biquad(); f.Set(BandType.LowPass, 16000, 0, .7f); var y = Run(60, _ => (float)(rnd.NextDouble() * 2 - 1) * 2, (l, r) => { for (int i = 0; i < B; i++) l[i] = r[i] = f.Left(l[i]); q.Process(true, -1, l, r, B); }).l; Assert.True(TruePeak(y, 2400) < Db.Raw(-.5f));
+    }
+    [Theory, InlineData(1000), InlineData(15000), InlineData(20000)]
+    public void DriftReaderKeepsHighsClean(double hz)
+    {
+        // Always the same amount waiting, so the speed stays put. Then all that isn't the tone is dirt.
+        var f = new StereoFifo(); var rd = new DriftReader(f, 780, false); float[] l = new float[B], r = new float[B], c = new float[1]; long w = 0; var o = new List<float>();
+        for (int k = 0; k < 220; k++) { while (f.Count < 840) { c[0] = (float)Math.Sin(2 * Math.PI * hz * w++ / 48000) * .5f; f.Write(c, c); } rd.Read(l, r); if (k >= 20) o.AddRange(l); }
+        double z = 2 * Math.PI * hz * rd.Ratio / 48000, ss = 0, cc = 0, sc = 0, sy = 0, cy = 0; Assert.Equal(1.0003, rd.Ratio, 1e-9); for (int i = 0; i < o.Count; i++) { double s = Math.Sin(z * i), q = Math.Cos(z * i); ss += s * s; cc += q * q; sc += s * q; sy += s * o[i]; cy += q * o[i]; }
+        double det = ss * cc - sc * sc, a = (sy * cc - cy * sc) / det, b = (cy * ss - sy * sc) / det, e = 0; for (int i = 0; i < o.Count; i++) e += Math.Pow(o[i] - a * Math.Sin(z * i) - b * Math.Cos(z * i), 2);
+        Assert.Equal(-6.02, 20 * Math.Log10(Math.Sqrt(a * a + b * b)), .02); Assert.InRange(10 * Math.Log10(e / o.Count / .125), -200, -92);
+    }
     [Fact]
     public void LoudnessMatchesReference()
     {
@@ -99,11 +123,42 @@ public class DspTests
     [Fact]
     public void DenoiserCutsNoiseAndKeepsVoiceLevel()
     {
-        var rnd = new Random(2); var s = new DenoiseState { On = true, Amount = .8f }; var a = new Denoiser(); Func<int, float> noise = _ => (float)(rnd.NextDouble() * 2 - 1) * .01f;
-        double before = RmsDb(Run(1600, noise, (_, _) => { }).l, 96000), after = RmsDb(Run(1600, noise, (l, r) => a.Process(s, l, r, B)).l, 96000); Assert.True(before - after > 12, $"only {before - after:F1} dB");
+        var rnd = new Random(2); var a = new Denoiser(); Func<int, float> noise = _ => (float)(rnd.NextDouble() * 2 - 1) * .01f;
+        double before = RmsDb(Run(1600, noise, (_, _) => { }).l, 96000), after = RmsDb(Run(1600, noise, (l, r) => a.Process(true, .8f, l, r, B)).l, 96000); Assert.True(before - after > 12, $"only {before - after:F1} dB");
         // Speech-like bursts: 250 ms on, 250 ms off, over the same noise.
-        var b = new Denoiser(); var tone = Sine(440, -12); var o = Run(1600, i => noise(i) + (i / 12000 % 2 == 0 ? tone(i) : 0), (l, r) => b.Process(s, l, r, B)).l;
+        var b = new Denoiser(); var tone = Sine(440, -12); var o = Run(1600, i => noise(i) + (i / 12000 % 2 == 0 ? tone(i) : 0), (l, r) => b.Process(true, .8f, l, r, B)).l;
         Assert.Equal(-12, RmsDb(o[(12000 * 14 + 3000)..(12000 * 15)], 0), 1.5);
+    }
+    [Fact]
+    public void TheVoiceNetworkAnswersLikeTheOriginal()
+    {
+        // The answers come from the original model, run by ONNX Runtime with the same made-up sound.
+        var net = new VoiceNetwork(); float[] re = new float[481], im = new float[481]; float[] mask = [.05843f, .07066f, .04191f, .02661f, .08169f, .10378f, .07068f, .15828f, .03641f, .10835f, .02108f, .0181f, .00025f], filter = [.00084f, -.00468f, .00569f, -.00223f, .00422f, .00204f, -.00104f, .00019f, .15778f, -.00066f, .00033f, .00747f];
+        for (int again = 0; again < 2; again++)
+        {
+            net.Reset(); for (int t = 0; t < 12; t++) { for (int k = 0; k < 481; k++) { float a = 300f / (k + 20); re[k] = a * MathF.Cos(k * k * .01f + t); im[k] = a * MathF.Sin(k * .3f + t * t); } net.Run(re, im, true); }
+            for (int i = 0; i < mask.Length; i++) Assert.Equal(mask[i], net.Mask[i * 40], .004f); for (int i = 0; i < filter.Length; i++) Assert.Equal(filter[i], net.Filter[i * 83], .004f);
+        }
+        long was = GC.GetAllocatedBytesForCurrentThread(); for (int i = 0; i < 20; i++) net.Run(re, im, true); Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - was);
+    }
+    [Theory, InlineData(true, 65), InlineData(false, 25)]
+    public void VoiceCleanerHoldsBackAsLongAsItSays(bool best, double ms)
+    {
+        // Noise is no voice, so with the strength at 0 half of it comes through, just late. That shows the exact delay, and that left and right stay apart.
+        using var v = new VoiceCleaner(); while (!v.Idle) Thread.Sleep(1); var rnd = new Random(4); float[] a = new float[48000], b = new float[48000], x = new float[48000], y = new float[48000]; for (int i = 0; i < 48000; i++) { a[i] = (float)(rnd.NextDouble() - .5) * .2f; b[i] = (float)(rnd.NextDouble() - .5) * .1f; }
+        float[] l = new float[B], r = new float[B]; void Go(bool on, int from, int to) { for (int i = from; i < to; i += B) { Array.Copy(a, i, l, 0, B); Array.Copy(b, i, r, 0, B); v.Process(on, best, 0, l, r, B); l.CopyTo(x, i); r.CopyTo(y, i); while (!v.Idle) Thread.SpinWait(50); } }
+        Go(true, 0, 36000); Assert.Equal(ms, v.DelayMs, .01); Assert.Equal(0, v.Late); int d = (int)(ms * 48); double Same(float[] p, float[] q, int by) { double pq = 0, pp = 0, qq = 0; for (int i = 20000; i < 36000; i++) { pq += p[i] * q[i - by]; pp += p[i] * p[i]; qq += q[i - by] * q[i - by]; } return pq / Math.Sqrt(pp * qq); }
+        Assert.InRange(Same(x, a, d), .9, 1); Assert.InRange(Same(y, b, d), .8, 1); Assert.InRange(Same(x, a, d + 1), -.2, .5); Assert.InRange(Same(x, b, d), -.3, .3); for (int i = 0; i < 1200; i++) Assert.Equal(a[i], x[i]);
+        // Off again: after one block everything passes untouched.
+        Go(false, 36000, 48000); for (int i = 36000 + B; i < 48000; i++) { Assert.Equal(a[i], x[i]); Assert.Equal(b[i], y[i]); } Assert.Equal(0, v.DelayMs);
+    }
+    [Fact]
+    public void VoiceCleanerNeverMakesTheMixerWait()
+    {
+        // Sound comes 100 times faster than it can be cleaned. The mixer goes on, the light filter takes over, and Quick may still try.
+        using var v = new VoiceCleaner(); while (!v.Idle) Thread.Sleep(1); float[] l = new float[B], r = new float[B]; void Go(int n, bool on, bool best) { for (int i = 0; i < n; i++) { for (int k = 0; k < B; k++) l[k] = r[k] = MathF.Sin(k * .1f) * .1f; v.Process(on, best, .7f, l, r, B); } }
+        Go(100, true, true); long was = GC.GetAllocatedBytesForCurrentThread(), at = System.Diagnostics.Stopwatch.GetTimestamp(); Go(4000, true, true); Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - was); Assert.InRange(System.Diagnostics.Stopwatch.GetElapsedTime(at).TotalMilliseconds, 0, 500);
+        Assert.True(v.TooSlow(true)); Assert.False(v.TooSlow(false)); Assert.True(v.Late > 10); Go(1, false, true); Assert.False(v.TooSlow(true));
     }
     [Theory, InlineData(7), InlineData(-5)]
     public void PitchShiftMovesTheFrequency(float semis)
