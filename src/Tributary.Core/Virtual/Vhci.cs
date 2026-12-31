@@ -17,10 +17,15 @@ public static unsafe partial class Vhci
     [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)] private static partial SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr sec, uint create, uint flags, IntPtr template);
     [LibraryImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool DeviceIoControl(SafeFileHandle h, uint code, byte[] input, int inBytes, byte[]? output, int outBytes, out int got, IntPtr overlapped);
 
+    /// <summary>The devices of one kind that are connected now, as paths to open.</summary>
+    internal static string[] Interfaces(in Guid kind)
+    {
+        if (CM_Get_Device_Interface_List_SizeW(out int n, kind, 0, 0) != 0 || n < 2) return []; var b = new char[n]; fixed (char* p = b) if (CM_Get_Device_Interface_ListW(kind, 0, p, n, 0) != 0) return [];
+        return new string(b).Split('\0', StringSplitOptions.RemoveEmptyEntries);
+    }
     static SafeFileHandle? Open()
     {
-        if (CM_Get_Device_Interface_List_SizeW(out int n, Interface, 0, 0) != 0 || n < 2) return null; var b = new char[n]; fixed (char* p = b) if (CM_Get_Device_Interface_ListW(Interface, 0, p, n, 0) != 0) return null;
-        var path = new string(b, 0, Math.Max(0, Array.IndexOf(b, '\0'))); if (path == "") return null; var h = CreateFileW(path, 0xC0000000, 3, 0, 3, 0x80, 0); if (!h.IsInvalid) return h; h.Dispose(); return null;
+        if (Interfaces(Interface) is not [var path, ..]) return null; var h = CreateFileW(path, 0xC0000000, 3, 0, 3, 0x80, 0); if (!h.IsInvalid) return h; h.Dispose(); return null;
     }
     /// <summary>Everything the driver has plugged in: its port number, and where the device came from. Null when the driver doesn't answer.</summary>
     public static List<(int Port, string BusId, string Service)>? Plugged()

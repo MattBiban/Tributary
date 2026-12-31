@@ -10,6 +10,7 @@
 - **Separate mixes.** Your friends hear your voice, your stream hears your voice and the game, and you hear everything.
 - **One virtual device, no cables.** Pick *Microphone (Tributary)* in Discord, OBS or a game, and it carries the mix you made for it.
 - **A studio on your microphone.** One switch, **Enhance voice**, takes out noise and room echo and evens out tone and level. Or do it yourself with noise removal, gate, equaliser, compressor and de-esser.
+- **Your wireless controller as a microphone.** The microphone of a [DualSense](#wireless-dualsense) works over Bluetooth, also while you play with it.
 - **Short delay.** About 20 ms from microphone to headphones, measured on one PC. [Noise removal](#6-make-your-voice-sound-good) and Enhance voice add 11 to 70 ms, depending on the kind you choose.
 
 **Pink is what you hear. Orange is what others hear.** That holds everywhere in the app.
@@ -53,7 +54,7 @@ The first start asks for your headphones or speakers and your microphone.
 
 Under **Settings > Tributary in Windows**, switch on the first two. From then on, every app arrives in the input called **Everything else**.
 
-<img src="docs/images/windows.png" width="480" alt="Switches that make Tributary the default output and the default microphone in Windows">
+<img src="docs/images/windows.png" width="480" alt="Switches that make Tributary the default output and the default microphone in Windows, and one for the wireless DualSense">
 
 When you close Tributary, Windows goes back to your own device. Switch on **Start with Windows** to always have your mix.
 
@@ -152,6 +153,8 @@ Switch at the top left or press **V**. Both show the same mix.
 
 **On microphones:** Enhance voice, one switch for a clean and even voice.
 
+**Wireless DualSense:** the controller's microphone works over Bluetooth too, also while you play. [How to set it up](#wireless-dualsense).
+
 **On every input:** noise removal, low cut, gate, 6-band equaliser, de-esser, compressor, limiter, warmth, pitch, pan and width, reverb, echo, and ducking, which turns the music down while someone talks.
 
 **On every mix:** equaliser, compressor, limiter, delay to match a video, loudness in LUFS, and **Skip Windows' effects** with a choice of sample rate.
@@ -193,6 +196,9 @@ Set shortcuts that work in other apps under **Shortcuts and MIDI**.
 | **An app doesn't show up** | It appears once it plays a sound. Apps that take a device for themselves (exclusive mode) can't be captured. |
 | **Others can't hear you** | Check that the microphone goes to **B1**, and that the other app uses *Microphone (Tributary)*. |
 | **"Everything playing on a device" is quiet** | It may follow that device's Windows volume. Set the device to 100%. |
+| **The DualSense microphone says "See Settings"** | Another program, often Windows itself, had the controller open before Tributary hid it. Press **Reconnect** under **Wireless DualSense** in Settings, then the PS button. |
+| **After a crash, games don't see the DualSense** | Open Tributary again. Until then the controller only works with the cable, because its Bluetooth connection stays hidden. |
+| **A game sees two controllers, or doesn't start** | See [Wireless DualSense](#wireless-dualsense). |
 | **You closed the window and it is still running** | It stays in the system tray. Right-click the icon and choose **Quit**. |
 
 ## About the driver
@@ -206,10 +212,29 @@ Set shortcuts that work in other apps under **Shortcuts and MIDI**.
 
 **Without the driver** you can still mix, record and use effects. Apps then also keep playing on their own device, and other apps can't use your mix as a microphone.
 
+## Wireless DualSense
+
+Windows can't use the microphone of a PlayStation 5 controller over Bluetooth. Tributary can. It is off until you switch it on.
+
+<img src="docs/images/dualsense.png" width="426" alt="The Wireless DualSense switch in Settings, switched on, with the line: Your controller is connected">
+
+1. Install Tributary's device first, under **Settings > Tributary in Windows**.
+2. Switch on **Wireless DualSense** there, press **Install**, and restart Windows.
+3. Connect the controller over Bluetooth, add a sound, and choose **DualSense microphone**. With the cable in, the same input uses the cable.
+
+Over Bluetooth, games would read the microphone's data as button presses. So Tributary hides the real controller from them and shows them a wired DualSense in its place. Buttons, sticks, touchpad, motion, rumble, triggers and lights pass through. You can switch the controller off and on, and both come back by themselves. When you close Tributary, everything is as before.
+
+- **A second driver.** [HidHide](https://github.com/nefarius/HidHide) 1.5.230 does the hiding. It is open source and signed by Microsoft. Tributary downloads the official release and checks its SHA-256.
+- **Anti-cheat.** Some games may refuse to start with a hidden or a virtual controller, and nobody can promise how an anti-cheat treats them. Try a game without anti-cheat first. If a game complains, switch **Wireless DualSense** off and close Tributary, or uninstall HidHide.
+- **With the cable in,** a game may see two controllers, because only the Bluetooth connection is hidden.
+- **Not possible yet:** the controller's speaker and headphone jack, HD haptics, the DualSense Edge, and more than one controller.
+- **New.** It has been tried with one controller on one PC. There, buttons arrived less than 5 ms later and the microphone was about 60 ms behind. Plugging the cable in or out while Tributary runs, and waking the PC from sleep, haven't been tried yet. Please [report](../../issues) what doesn't work.
+
 ## Uninstall
 
 1. If you installed the device, press **Remove** under **Settings > Tributary in Windows**, then restart Windows. This removes the driver only if Tributary installed it.
 2. Uninstall Tributary under **Windows Settings > Apps**.
+3. If you used the wireless DualSense, uninstall **HidHide** there too, then restart Windows.
 
 Your settings stay in `%APPDATA%\Tributary`. Delete that folder if you don't want them any more.
 
@@ -250,7 +275,7 @@ Bug reports and pull requests are welcome. Please say which Windows version and 
 
 ## Code signing policy
 
-Releases up to 1.2.0 aren't signed. For later ones, Tributary is applying for free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+Releases up to 1.3.0 aren't signed. For later ones, Tributary is applying for free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
 - **Committer, reviewer and approver:** [MattBiban](https://github.com/MattBiban)
 - **Where later releases are built:** on GitHub, from the code in this repository. Every build is listed under [Actions](../../actions).

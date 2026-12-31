@@ -445,8 +445,13 @@ begin
 end;
 
 function InitializeUninstall: Boolean;
+var
+  Code: Integer;
 begin
   Result := CloseTributary;
+  { After a crash a wireless controller is still hidden from everything but Tributary. The copy of installer-check.ps1 has its settings elsewhere, and always asks. }
+  if Result and (('{#Suffix}' <> '') or FileExists(ExpandConstant('{userappdata}\Tributary\controller-hidden.txt'))) then
+    Exec(ExpandConstant('{app}\Tributary.exe'), '--show-controller{#StringChange(Args, "'", "''")}', '', SW_HIDE, ewWaitUntilTerminated, Code);
   if not Result then
     SuppressibleMsgBox('Tributary did not close. Right-click its icon in the system tray, choose Quit, and try again.', mbError, MB_OK, IDOK);
 end;
@@ -462,5 +467,7 @@ begin
   Text := 'Your mixes and settings are still in ' + ExpandConstant('{userappdata}\Tributary') + '.';
   if FileExists(ExpandConstant('{userappdata}\Tributary\cable-driver-installed-by-tributary.txt')) then
     Text := Text + #13#10#13#10 + 'The driver behind Speakers (Tributary) is still in Windows too. To remove it, uninstall USBip under Settings > Apps, then restart Windows.';
+  if FileExists(ExpandConstant('{userappdata}\Tributary\hidhide-installed-by-tributary.txt')) then
+    Text := Text + #13#10#13#10 + 'HidHide, the driver for the wireless DualSense, is still in Windows too. To remove it, uninstall it under Settings > Apps, then restart Windows.';
   MsgBox(Text, mbInformation, MB_OK);
 end;

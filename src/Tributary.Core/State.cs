@@ -8,7 +8,7 @@ namespace Tributary;
 public class RangeAttribute(double min, double max) : Attribute { public double Min => min; public double Max => max; }
 
 /// <summary>Rest is every app without an input of its own. Cable only exists to read settings from the first version.</summary>
-public enum SourceKind { None, Device, Loopback, App, Soundboard, Tone, Noise, Cable, Player, Rest }
+public enum SourceKind { None, Device, Loopback, App, Soundboard, Tone, Noise, Cable, Player, Rest, /* The microphone of a DualSense, over the cable or Bluetooth. */ DualSense }
 /// <summary>The two ways to show the mixer: strips on a desk, or streams between sounds and listeners.</summary>
 public enum ViewKind { Scene, Stream }
 public enum BandType { Bell, LowShelf, HighShelf, LowPass, HighPass, Notch }
@@ -114,6 +114,8 @@ public sealed class SettingsState
     public bool StartWithWindows; public bool VolumeKeys; [Range(0, 7)] public int VolumeBus;
     /// <summary>Whether the virtual speakers and microphone should be plugged in while Tributary runs, and whether B2 and B3 get a microphone too.</summary>
     public bool Virtual; public bool MoreMics;
+    /// <summary>Whether a wireless DualSense is hidden from other programs and shown to them as a wired one, which is what makes its microphone usable.</summary>
+    public bool DualSense;
     /// <summary>The real devices Windows used last. "Windows default" in the mixer means these while Windows itself is set to Tributary.</summary>
     public string LastOutput = ""; public string LastInput = ""; /* The ones Windows uses for calls. */ public string CallOutput = ""; public string CallInput = "";
     /// <summary>Whether Windows was set to play into, or record from, Tributary when its device was last seen. Windows may pick any new device by itself, so this is what tells a choice from an accident.</summary>

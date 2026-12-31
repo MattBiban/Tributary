@@ -27,6 +27,7 @@ Windows audio mixer. C# / .NET 10, WASAPI, WebView2 interface in plain JS (no bu
 - Two views of one mixer: Stream in `ui/`, Scene in `ui/scene/`. What both need goes in `base.js`, `presets.js`, `curves.js` or `dialogs.js`, never copied. Check changes to those in both.
 - Interface colours carry meaning: pink is what you hear, orange is what others hear, white ink is clipping or muted by hand, grey is silent. Black is the normal look, and `.light` swaps the tokens. See `DESIGN.md`.
 - The virtual device runs on a kernel driver that isn't ours. Attach once, detach once, in silence, and only in low-latency mode. Never add reconnect loops.
+- Wireless DualSense (`Pad/`): switch the controller's microphone on only while `PadLink.Safe` holds, or games read it as button presses. A test enforces it. In HidHide's lists touch only our own entries, and show the controller again before the virtual one is unplugged.
 - `buses.N.exclusive` plays past driver effects such as DTS. Release every COM object of a stream when it closes, or the device stays locked.
 - List devices with `Native.Endpoints()`, not NAudio's `FriendlyName`, which leaks.
 - The voice network runs on `VoiceCleaner`'s own thread, never on the audio thread. Its weights come from `tools/voice-model/convert.py`; don't edit `voice.bin`.

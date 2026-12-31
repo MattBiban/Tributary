@@ -95,7 +95,11 @@ try {
   # A .NET that all apps share is used instead. This PC has a real one; the setup only sees empty folders.
   foreach ($part in 'Microsoft.NETCore.App', 'Microsoft.WindowsDesktop.App') { New-Item -ItemType Directory "$net\shared\$part\10.0.5" -Force | Out-Null; Set-Content -LiteralPath "$net\shared\$part\10.0.5\$part.deps.json" '{}' }
   $null = Start-Setup; Start-Process $exe "--headless --port $port --token dev --data $data --updates http://localhost:47862/latest"
-  Confirm-That 'uses the .NET this PC has' ((Test-Answer) -and [StandIn]::Take() -eq '' -and -not (Test-Path -LiteralPath "$app\dotnet") -and (Get-Runtime) -like "$env:ProgramFiles\dotnet\shared\*"); $null = Start-Quietly "$app\unins000.exe"; for ($i = 0; $i -lt 40 -and (Test-Path -LiteralPath $app); $i++) { Start-Sleep -Milliseconds 250 }
+  Confirm-That 'uses the .NET this PC has' ((Test-Answer) -and [StandIn]::Take() -eq '' -and -not (Test-Path -LiteralPath "$app\dotnet") -and (Get-Runtime) -like "$env:ProgramFiles\dotnet\shared\*")
+  # What a crash leaves behind while a wireless controller is hidden. The controller here is made up.
+  Send-Command '{"c":"quit"}'; for ($i = 0; $i -lt 40 -and (Get-Copy).Count; $i++) { Start-Sleep -Milliseconds 250 }; $left = "$data\controller-hidden.txt"; Set-Content -LiteralPath $left 'device HID\TRIBUTARY_TEST\1'
+  $null = Start-Quietly "$app\unins000.exe"; for ($i = 0; $i -lt 40 -and (Test-Path -LiteralPath $app); $i++) { Start-Sleep -Milliseconds 250 }
+  if (Get-Service HidHide -ErrorAction SilentlyContinue) { Confirm-That 'uninstalling shows a controller that a crash left hidden' (-not (Test-Path -LiteralPath $app) -and -not (Test-Path -LiteralPath $left)) } else { 'skip  a controller left hidden: HidHide is not on this PC' }
 
   # Something that holds the name and never closes stands in for a Tributary that hangs.
   $stuck = New-Object Threading.EventWaitHandle($false, 'AutoReset', "Tributary-quit$id")

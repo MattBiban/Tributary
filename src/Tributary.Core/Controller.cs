@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Tributary.Audio;
 using Tributary.Dsp;
+using Tributary.Pad;
 using Tributary.Virtual;
 namespace Tributary;
 
@@ -13,7 +14,7 @@ public sealed class Controller : IDisposable
     public event Action<string, object?>? Broadcast;
     /// <summary>Desktop window only: shows a file dialog. Argument is "sound", "sounds", "import" or "export".</summary>
     public Func<string, string[]?>? PickFile; public Action<string>? OpenTarget; public Action<bool>? Autostart; /* Closes the app the normal way, which also unplugs the virtual devices properly. */ public Action? Quit;
-    public readonly VirtualHub Hub = new(); public readonly VirtualDriver Virtual; public readonly Updater Updates;
+    public readonly VirtualHub Hub = new(); public readonly VirtualDriver Virtual; /* The real DualSense. */ public readonly PadLink Pad; public readonly Updater Updates;
     readonly string _dir; readonly object _lock = new(); readonly Thread _loop; readonly AutoResetEvent _wake = new(false); readonly object _saving = new(); volatile bool _stop; int _restart; long _dirty, _saidAt; string _status = "", _said = "", _scene = "", _sceneBefore = ""; /* Counts whole mixes, so a window knows when what it could undo is gone. */ int _mix;
     /* Inputs removed since the last scene change, newest on top, for Undo. */ readonly Stack<(StripState strip, int at)> _removed = new();
     readonly Fft _fft = new(2048); readonly float[] _re = new float[2048], _im = new float[2048];
@@ -23,12 +24,14 @@ public sealed class Controller : IDisposable
     public Controller(string dataDir)
     {
         _dir = dataDir; Updates = new(dataDir) { Changed = () => _wake.Set() }; Directory.CreateDirectory(SceneDir); LoadPresets(); State = Load(Path.Combine(_dir, "state.json")); Engine = new Engine(State); Devices = new DeviceManager(Engine); Bindings = new Bindings(this);
-        State.Settings.Listen = -1; Virtual = new VirtualDriver(Hub, dataDir) { Changed = () => _wake.Set(), Chosen = (input, role) => (input, role == 2) switch { (false, false) => State.Settings.PlayHere, (true, false) => State.Settings.RecordHere, (false, true) => State.Settings.CallPlayHere, _ => State.Settings.CallRecordHere } }; Virtual.Real = Devices.Real; Devices.Hub = Hub; Devices.Woken = () => _wake.Set(); MoreMics();
+        State.Settings.Listen = -1; Virtual = new VirtualDriver(Hub, dataDir) { Changed = () => _wake.Set(), Chosen = (input, role) => (input, role == 2) switch { (false, false) => State.Settings.PlayHere, (true, false) => State.Settings.RecordHere, (false, true) => State.Settings.CallPlayHere, _ => State.Settings.CallRecordHere } }; Virtual.Real = Devices.Real; Pad = new(Hub.Pad.Usb, new(dataDir)) { Changed = () => _wake.Set() }; Devices.Hub = Hub; Devices.Pad = Pad; Devices.Woken = () => _wake.Set(); MoreMics();
         Engine.Player.Next = NextFile; Engine.Player.Failed = Engine.Recorder.Failed = m => Send(Msg("error", m));
         Engine.Recorder.SetReplay(State.Settings.Replay, State.Settings.ReplayBus);
         _loop = new Thread(Loop) { IsBackground = true, Name = "Control" }; _loop.SetApartmentState(ApartmentState.MTA);
     }
-    public void Start() { Engine.StartWatchdog(); _loop.Start(); Bindings.Start(); if (State.Settings.Virtual) Virtual.Enable(); }
+    public void Start() { Engine.StartWatchdog(); _loop.Start(); Bindings.Start(); if (State.Settings.Virtual) Virtual.Enable(); if (State.Settings is { Virtual: true, DualSense: true }) Pad.Enable(false); else { Pad.Look(); Pad.Stop(); } }
+    /// <summary>Tributary, Windows or a fault is about to end this. The real controller is shown again before the virtual one goes.</summary>
+    public void Unplug(int patience) { Pad.Dispose(); Virtual.Leave(patience); }
 
     static MixerState Load(string file)
     {
@@ -64,7 +67,7 @@ public sealed class Controller : IDisposable
             try
             {
                 if (Environment.TickCount64 >= scan) { scan = Environment.TickCount64 + 1500; var last = (State.Settings.LastOutput, State.Settings.LastInput); if (Devices.RefreshDevices()) Send(DevicesJson()); Learn(); if (last != (State.Settings.LastOutput, State.Settings.LastInput)) Touch(); }
-                Engine.Prepare(); Devices.Reconcile(Interlocked.Exchange(ref _restart, 0) != 0); Virtual.Check(); Updates.Tick(State.Settings.Updates);
+                Engine.Prepare(); Devices.Reconcile(Interlocked.Exchange(ref _restart, 0) != 0); if (Pad.Seen) Hub.Pad.Wanted = true; Virtual.Check(); Updates.Tick(State.Settings.Updates);
                 var st = StatusJson(); if (st != _status) { _status = st; Send(st); }
                 if (_dirty != 0 && Environment.TickCount64 - _dirty > 800) Save();
             }
@@ -84,7 +87,8 @@ public sealed class Controller : IDisposable
         t = "status", strips = Engine.Strips.Select(s => new { ok = s.Source != null, error = s.SourceError, hint = s.SourceHint, blocked = s.BlockedSends & 255, direct = s.Direct, dry = s.BlockedSends >> 8 != 0, latency = Math.Round((s.Source?.LatencyMs ?? 0) + s.CleanMs), slow = s.Slow, gaps = (s.Source?.Underruns ?? 0) + (s.Voice?.Late ?? 0) }),
         buses = Engine.Buses.Select(b => new { ok = b.Sink != null, error = b.SinkError, master = b.Sink != null && Engine.Master == b.Sink, latency = Math.Round(b.Sink?.LatencyMs ?? 0), gaps = b.Sink?.Underruns ?? 0, direct = b.Sink is RenderStream { Direct: true }, refused = b.Sink is RenderStream { Refused: not 0 } no ? $"0x{no.Refused:X8}" : "", effects = b.Sink is RenderStream { Effects: true }, rate = (b.Sink as RenderStream)?.Rate ?? 0, rates = (b.Sink as RenderStream)?.Rates ?? [] }), midi = Bindings.MidiNames,
         update = new { phase = Updates.Phase, message = Updates.Message, percent = Updates.Percent, version = Updates.Newest?.ToString() ?? "", current = Updater.Current.ToString(), ready = Updates.Ready },
-        @virtual = new { phase = Virtual.Phase, message = Virtual.Message, safe = Virtual.TaskOff, ports = Hub.Ports.Where(p => p.Wanted || p.Connected).Select(p => new { key = p.Usb.Key, on = p.Connected, recording = p.Usb.Recording }) }
+        @virtual = new { phase = Virtual.Phase, message = Virtual.Message, safe = Virtual.TaskOff, ports = Hub.Ports.Where(p => p.Wanted || p.Connected).Select(p => new { key = p.Usb.Key, on = p.Connected, recording = p.Usb.Recording }) },
+        dualSense = new { phase = Pad.Phase, installed = Pad.Installed, here = Pad.Here, hidden = Pad.Hidden, plugged = Hub.Pad.Connected, taken = Pad.Taken, message = Pad.Message }
     });
     readonly Dictionary<string, JsonElement> _presets = [];
     /// <summary>Voice presets that only this user has, one file each. Read once, at the start. The ones everybody has are part of the interface.</summary>
@@ -151,7 +155,11 @@ public sealed class Controller : IDisposable
                 catch (System.Runtime.InteropServices.COMException) { throw new InvalidOperationException("Windows did not accept that yet. Play something in the app first, then choose its output again."); }
             case "windowsDefault": WindowsDefault(c.TryGetProperty("output", out var wo) ? wo.GetBoolean() : null, c.TryGetProperty("input", out var wi) ? wi.GetBoolean() : null); break;
             case "virtualInstall": Virtual.Install(); lock (_lock) { State.Settings.Virtual = true; Mics(); } break;
-            case "virtualRemove": WindowsDefault(false, false); Virtual.Uninstall(); lock (_lock) { State.Settings.Virtual = false; foreach (var b in State.Buses) if (b.Device.StartsWith(DeviceManager.MicPrefix)) b.Device = b.DeviceLabel = ""; } break;
+            case "virtualRemove": WindowsDefault(false, false); Pad.Stop(); Virtual.Uninstall(); lock (_lock) { State.Settings.Virtual = State.Settings.DualSense = false; foreach (var b in State.Buses) if (b.Device.StartsWith(DeviceManager.MicPrefix)) b.Device = b.DeviceLabel = ""; } break;
+            case "dualSense":
+                if (c.GetProperty("on").GetBoolean()) { if (!State.Settings.Virtual) throw new InvalidOperationException("Install Tributary’s devices first. The controller uses the same driver."); Pad.Look(); bool install = c.TryGetProperty("install", out var yes) && yes.GetBoolean(); if (!Pad.Installed && !install) throw new InvalidOperationException("This needs the driver HidHide. Switch it on in Tributary’s own window to install it."); Pad.Enable(install); State.Settings.DualSense = true; } else { Pad.Stop(); State.Settings.DualSense = false; }
+                break;
+            case "dualSenseReconnect": Pad.Reconnect(); return null;
             case "virtualProtect": Virtual.Protect(); return null;
             case "playerAdd": { var f = Pick("sounds"); if (f == null) return null; lock (_lock) { bool first = State.Player.Files.Count == 0; State.Player.Files = [.. State.Player.Files, .. f]; if (first) { State.Player.Index = 0; Engine.Player.Open(State.Player.Files[0], false); } } break; }
             case "playerRemove": { int i = Int(c, "i", State.Player.Files.Count); lock (_lock) { State.Player.Files = [.. State.Player.Files.Where((_, k) => k != i)]; if (i == State.Player.Index) Engine.Player.Open("", false); if (i <= State.Player.Index && State.Player.Index > 0) State.Player.Index--; } break; }
@@ -164,7 +172,7 @@ public sealed class Controller : IDisposable
                 {
                     var f = Pick("import"); if (f == null) return null; MixerState n; try { n = JsonSerializer.Deserialize<MixerState>(File.ReadAllText(f[0]), StatePath.Lenient)!; if (n.Strips is not { Count: > 0 } || n.Buses is not { Length: > 0 }) throw new JsonException(); } catch (JsonException) { throw new ArgumentException("That file isn't a Tributary settings file."); }
                     // What is installed on this PC stays as it is, whatever PC the file came from.
-                    lock (_lock) { n.Settings ??= new(); var was = State.Settings; (n.Settings.Virtual, n.Settings.MoreMics, n.Settings.LastOutput, n.Settings.LastInput, n.Settings.CallOutput, n.Settings.CallInput, n.Settings.PlayHere, n.Settings.RecordHere, n.Settings.CallPlayHere, n.Settings.CallRecordHere, n.Settings.StartWithWindows, n.Settings.Listen) = (was.Virtual, was.MoreMics, was.LastOutput, was.LastInput, was.CallOutput, was.CallInput, was.PlayHere, was.RecordHere, was.CallPlayHere, was.CallRecordHere, was.StartWithWindows, -1); n.Normalize(); Engine.Soundboard.StopAll(); Array.Clear(Engine.Soundboard.Clips); State = n; _removed.Clear(); _scene = ""; _mix++; Engine.Apply(n); Devices.GuardFeedback(); Engine.Recorder.SetReplay(n.Settings.Replay, n.Settings.ReplayBus); } for (int i = 0; i < MixerState.PadCount; i++) LoadPad(i); break;
+                    lock (_lock) { n.Settings ??= new(); var was = State.Settings; (n.Settings.Virtual, n.Settings.DualSense, n.Settings.MoreMics, n.Settings.LastOutput, n.Settings.LastInput, n.Settings.CallOutput, n.Settings.CallInput, n.Settings.PlayHere, n.Settings.RecordHere, n.Settings.CallPlayHere, n.Settings.CallRecordHere, n.Settings.StartWithWindows, n.Settings.Listen) = (was.Virtual, was.DualSense, was.MoreMics, was.LastOutput, was.LastInput, was.CallOutput, was.CallInput, was.PlayHere, was.RecordHere, was.CallPlayHere, was.CallRecordHere, was.StartWithWindows, -1); n.Normalize(); Engine.Soundboard.StopAll(); Array.Clear(Engine.Soundboard.Clips); State = n; _removed.Clear(); _scene = ""; _mix++; Engine.Apply(n); Devices.GuardFeedback(); Engine.Recorder.SetReplay(n.Settings.Replay, n.Settings.ReplayBus); } for (int i = 0; i < MixerState.PadCount; i++) LoadPad(i); break;
                 }
             case "addStrip":
                 lock (_lock)
@@ -290,6 +298,7 @@ public sealed class Controller : IDisposable
         if (path.StartsWith("pads.", StringComparison.OrdinalIgnoreCase) && path.EndsWith(".file", StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("Use the file picker to change a pad.");
         if (path.StartsWith("player.files", StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("Use the file picker to add files.");
         if (path.Equals("settings.virtual", StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("Use the install and remove buttons for the virtual devices.");
+        if (path.Equals("settings.dualSense", StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("Use the switch for the wireless DualSense.");
         if (path.Equals("settings.startWithWindows", StringComparison.OrdinalIgnoreCase)) { if (Autostart == null) throw new InvalidOperationException("Starting with Windows can only be changed in the desktop window."); Autostart(value.GetBoolean()); }
         object? v; lock (_lock) { v = StatePath.Set(State, path, value); if (Has("sends") || Has("reverb") || Has("delay") || Has("listen")) Devices.GuardFeedback(); }
         if (Has("settings.listen") && Engine.ListenBlocked) { State.Settings.Listen = -1; Devices.GuardFeedback(); Send(StateJson()); throw new InvalidOperationException("That mix contains a recording of the device you listen on, so hearing it there would feed back."); }
@@ -306,7 +315,7 @@ public sealed class Controller : IDisposable
     /// <summary>The mix a new user starts with, wired to the devices this PC already uses. An app that had an input keeps it when that input is part of the default mix.</summary>
     SceneFile Fresh()
     {
-        var d = MixerState.CreateDefault(); var was = new List<StripState>(State.Strips); if (was.Find(s => s.Source.Kind == SourceKind.Device) is { } mic) d.Strips[0].Source = mic.Source;
+        var d = MixerState.CreateDefault(); var was = new List<StripState>(State.Strips); if (was.Find(s => s.Source.Kind is SourceKind.Device or SourceKind.DualSense) is { } mic) d.Strips[0].Source = mic.Source;
         // An input that plays the same part keeps its id, and with it its shortcuts.
         foreach (var s in d.Strips)
             if ((was.Find(o => s.Source.Kind != SourceKind.None && o.Source.Kind == s.Source.Kind && o.Source.Id == s.Source.Id) ?? was.Find(o => o.Name == s.Name)) is { } old) { s.Id = old.Id; was.Remove(old); if (s.Source.Kind == SourceKind.None && old.Source.Kind == SourceKind.App) s.Source = old.Source; }
@@ -336,6 +345,6 @@ public sealed class Controller : IDisposable
         _stop = true; _wake.Set(); if (_loop.IsAlive) _loop.Join(3000); Bindings.Dispose();
         // Whatever is wrong with the disk, the virtual devices have to be unplugged properly.
         if (_dirty != 0) try { Save(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        Virtual.Dispose(); Engine.Dispose();
+        Pad.Dispose(); Virtual.Dispose(); Engine.Dispose();
     }
 }

@@ -34,22 +34,25 @@ public static class Native
     /// Every active device: its id, its name and whether it records. NAudio's FriendlyName reads all of a device's 70 or so
     /// properties twice and leaks the text, which at one scan every second and a half cost a quarter of a processor core.
     /// </summary>
-    public static unsafe List<(string Id, string Name, bool IsInput)> Endpoints()
+    public static unsafe List<(string Id, string Name, bool IsInput, bool Pad)> Endpoints()
     {
-        var list = new List<(string, string, bool)>(); var en = (IMMDeviceEnumerator)NewEnumerator(); long* v = stackalloc long[3];
+        var list = new List<(string, string, bool, bool)>(); var en = (IMMDeviceEnumerator)NewEnumerator(); long* v = stackalloc long[3];
         for (int flow = 0; flow < 2; flow++)
         {
             Check(en.EnumAudioEndpoints(flow, 1, out var all), "Can't list devices"); all.GetCount(out uint n);
             for (uint i = 0; i < n; i++)
             {
-                if (all.Item(i, out var d) < 0) continue; string id = "", name = ""; IPropertyStore? p = null;
-                if (d.GetId(out id) >= 0 && d.OpenPropertyStore(0, out p) >= 0) { v[0] = v[1] = v[2] = 0; if (p.GetValue(new PropKey { Set = new("a45c254e-df1c-4efd-8020-67d146a850e0"), Id = 14 }, v) >= 0) { if (*(ushort*)v == 31) name = new string(*(char**)(v + 1)); PropVariantClear(v); } }
-                if (p != null) Marshal.ReleaseComObject(p); Marshal.ReleaseComObject(d); if (name != "") list.Add((id, name, flow == 1));
+                if (all.Item(i, out var d) < 0) continue; string id = "", name = "", path = ""; IPropertyStore? p = null;
+                if (d.GetId(out id) >= 0 && d.OpenPropertyStore(0, out p) >= 0) { name = Text(p, "a45c254e-df1c-4efd-8020-67d146a850e0", 14); if (flow == 1) path = Text(p, "b3f8fa53-0004-438e-9003-51a46e139bfc", 2); }
+                if (p != null) Marshal.ReleaseComObject(p); Marshal.ReleaseComObject(d); if (name != "") list.Add((id, name, flow == 1, IsPad(path)));
             }
             Marshal.ReleaseComObject(all);
         }
         Marshal.ReleaseComObject(en); return list;
+        string Text(IPropertyStore p, string set, int id) { v[0] = v[1] = v[2] = 0; if (p.GetValue(new PropKey { Set = new(set), Id = id }, v) < 0) return ""; var s = *(ushort*)v == 31 ? new string(*(char**)(v + 1)) : ""; PropVariantClear(v); return s; }
     }
+    /// <summary>Whether an audio device belongs to a DualSense on a cable, by the path of the hardware behind it. Its name can be changed.</summary>
+    public static bool IsPad(string path) => path.Contains("VID_054C&PID_0CE6", StringComparison.OrdinalIgnoreCase);
     public static IntPtr ProAudio() { uint i = 0; return AvSetMmThreadCharacteristicsW("Pro Audio", ref i); }
     public static void Revert(IntPtr h) { if (h != 0) AvRevertMmThreadCharacteristics(h); }
     internal static void Check(int hr, string what)

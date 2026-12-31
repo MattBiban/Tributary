@@ -10,30 +10,6 @@ namespace Tributary.Tests;
 
 public class VirtualTests
 {
-    /// <summary>Speaks the client side of USB/IP, the way the Windows driver does.</summary>
-    sealed class Pc : IDisposable
-    {
-        readonly TcpClient _c = new(); readonly NetworkStream _s; uint _seq; public readonly int Status;
-        public Pc(VirtualHub hub, string bus)
-        {
-            _c.Connect("127.0.0.1", hub.TcpPort); _c.NoDelay = true; _s = _c.GetStream(); _s.ReadTimeout = 5000; var q = new byte[40]; q[0] = 1; q[1] = 0x11; q[2] = 0x80; q[3] = 3; Encoding.ASCII.GetBytes(bus, q.AsSpan(8)); _s.Write(q);
-            var h = new byte[8]; _s.ReadExactly(h); Status = h[7]; if (Status == 0) _s.ReadExactly(new byte[312]);
-        }
-        static void Put(byte[] b, int o, int v) => BinaryPrimitives.WriteInt32BigEndian(b.AsSpan(o), v); static int Get(byte[] b, int o) => BinaryPrimitives.ReadInt32BigEndian(b.AsSpan(o));
-        public uint Submit(bool isIn, int ep, int len, int packets, byte[]? body = null, byte[]? setup = null, int each = 288)
-        {
-            var b = new byte[48 + (body?.Length ?? 0) + Math.Max(0, packets) * 16]; Put(b, 0, 1); Put(b, 4, (int)++_seq); Put(b, 12, isIn ? 1 : 0); Put(b, 16, ep); Put(b, 24, len); Put(b, 32, packets); setup?.CopyTo(b, 40); body?.CopyTo(b, 48);
-            for (int i = 0; i < packets; i++) { int o = 48 + (body?.Length ?? 0) + i * 16; Put(b, o, i * each); Put(b, o + 4, each); } _s.Write(b); return _seq;
-        }
-        public void Unlink(uint victim) { var b = new byte[48]; Put(b, 0, 2); Put(b, 4, (int)++_seq); Put(b, 20, (int)victim); _s.Write(b); }
-        public (int cmd, uint seq, int status, byte[] data) Reply(Func<uint, bool> isIn)
-        {
-            var h = new byte[48]; _s.ReadExactly(h); int cmd = Get(h, 0), n = Get(h, 24), p = Get(h, 32); uint seq = (uint)Get(h, 4); if (cmd != 3) return (cmd, seq, Get(h, 20), []);
-            var d = new byte[isIn(seq) ? n : 0]; _s.ReadExactly(d); if (p > 0) _s.ReadExactly(new byte[p * 16]); return (cmd, seq, Get(h, 20), d);
-        }
-        public (int status, byte[] data) Control(byte type, byte req, int value, int index, int len) { bool isIn = (type & 128) != 0; Submit(isIn, 0, len, -1, null, [type, req, (byte)value, (byte)(value >> 8), (byte)index, (byte)(index >> 8), (byte)len, (byte)(len >> 8)]); var r = Reply(_ => isIn); return (r.status, r.data); }
-        public void Dispose() => _c.Dispose();
-    }
     static VirtualHub Hub() { var h = new VirtualHub(); h.Start(0); return h; }
     static float Peak(byte[] d) { float p = 0; for (int o = 0; o + 2 < d.Length; o += 6) p = MathF.Max(p, MathF.Abs((d[o] << 8 | d[o + 1] << 16 | d[o + 2] << 24) / 2147483648f)); return p; }
 
@@ -51,7 +27,7 @@ public class VirtualTests
         using var hub = Hub();
         foreach (var p in hub.Ports)
         {
-            using var pc = new Pc(hub, p.Usb.BusId); Assert.Equal(0, pc.Status); Assert.Equal(18, pc.Control(0x80, 6, 0x100, 0, 64).data.Length); var c = pc.Control(0x80, 6, 0x200, 0, 9).data; int total = c[2] | c[3] << 8; c = pc.Control(0x80, 6, 0x200, 0, total).data; Assert.Equal(total, c.Length);
+            using var pc = new UsbIpClient(hub, p.Usb.BusId); Assert.Equal(0, pc.Status); Assert.Equal(18, pc.Control(0x80, 6, 0x100, 0, 64).data.Length); var c = pc.Control(0x80, 6, 0x200, 0, 9).data; int total = c[2] | c[3] << 8; c = pc.Control(0x80, 6, 0x200, 0, total).data; Assert.Equal(total, c.Length);
             int o = 0, faces = 0, ends = 0, acTotal = 0, acSeen = 0; bool inAc = false;
             while (o < c.Length) { int n = c[o]; Assert.InRange(n, 2, c.Length - o); if (c[o + 1] == 4) { if (c[o + 3] == 0) faces++; inAc = c[o + 6] == 1; } if (c[o + 1] == 5) ends++; if (inAc && c[o + 1] == 0x24) { if (c[o + 2] == 1) acTotal = c[o + 5] | c[o + 6] << 8; acSeen += n; } o += n; }
             Assert.Equal(c[4], faces); Assert.Equal(p.Usb.Speakers ? 2 : 1, ends); Assert.Equal(acTotal, acSeen);
@@ -64,7 +40,7 @@ public class VirtualTests
     [Fact]
     public void SpeakersAndMicKeepRealTimeSideBySide()
     {
-        using var hub = Hub(); using var pc = new Pc(hub, "1-8"); pc.Control(0, 9, 1, 0, 0); pc.Control(1, 11, 1, 1, 0); pc.Control(1, 11, 1, 2, 0); Assert.True(hub["B1"]!.Usb.Playing); Assert.True(hub["B1"]!.Usb.Recording);
+        using var hub = Hub(); using var pc = new UsbIpClient(hub, "1-8"); pc.Control(0, 9, 1, 0, 0); pc.Control(1, 11, 1, 1, 0); pc.Control(1, 11, 1, 2, 0); Assert.True(hub["B1"]!.Usb.Playing); Assert.True(hub["B1"]!.Usb.Recording);
         var ins = new HashSet<uint>(); for (int i = 0; i < 2; i++) { pc.Submit(false, 1, 2880, 10, new byte[2880]); ins.Add(pc.Submit(true, 2, 2880, 10)); }
         var w = Stopwatch.StartNew(); int got = 0, sent = 0; while (got < 100) { var r = pc.Reply(ins.Contains); Assert.Equal(0, r.status); if (ins.Contains(r.seq)) { got++; Assert.Equal(2880, r.data.Length); ins.Add(pc.Submit(true, 2, 2880, 10)); } else { sent++; pc.Submit(false, 1, 2880, 10, new byte[2880]); } }
         Assert.InRange(w.ElapsedMilliseconds, 940, 1100); Assert.InRange(sent, 98, 102);
@@ -73,7 +49,7 @@ public class VirtualTests
     [Fact]
     public void MicCarriesAMix()
     {
-        using var hub = Hub(); using var sink = hub["B1"]!.OpenSink(); Assert.False(sink.CanClock); using var pc = new Pc(hub, "1-8"); pc.Control(0, 9, 1, 0, 0); pc.Control(1, 11, 1, 2, 0); bool stop = false; var tone = new ToneSource(false);
+        using var hub = Hub(); using var sink = hub["B1"]!.OpenSink(); Assert.False(sink.CanClock); using var pc = new UsbIpClient(hub, "1-8"); pc.Control(0, 9, 1, 0, 0); pc.Control(1, 11, 1, 2, 0); bool stop = false; var tone = new ToneSource(false);
         var feed = new Thread(() => { float[] l = new float[120], r = new float[120]; var w = Stopwatch.StartNew(); long n = 0; while (!Volatile.Read(ref stop)) { while (n * 120 < w.Elapsed.TotalSeconds * 48000) { tone.Read(l, r); sink.Push(l, r); n++; } Thread.Sleep(2); } }); feed.Start();
         pc.Submit(true, 2, 2880, 10); pc.Submit(true, 2, 2880, 10); float peak = 0; for (int i = 0; i < 60; i++) { var r = pc.Reply(_ => true); if (i > 40) peak = Math.Max(peak, Peak(r.data)); pc.Submit(true, 2, 2880, 10); } Volatile.Write(ref stop, true); feed.Join(); Assert.InRange(peak, .09f, .11f);
     }
@@ -81,25 +57,25 @@ public class VirtualTests
     [Fact]
     public void SecondPlugIsRefusedAndUnlinkWorks()
     {
-        using var hub = Hub(); using (var pc = new Pc(hub, "1-6"))
+        using var hub = Hub(); using (var pc = new UsbIpClient(hub, "1-6"))
         {
-            using var two = new Pc(hub, "1-6"); Assert.NotEqual(0, two.Status); using var none = new Pc(hub, "9-9"); Assert.NotEqual(0, none.Status);
+            using var two = new UsbIpClient(hub, "1-6"); Assert.NotEqual(0, two.Status); using var none = new UsbIpClient(hub, "9-9"); Assert.NotEqual(0, none.Status);
             var s = pc.Submit(true, 2, 288 * 500, 500); pc.Unlink(s); var r = pc.Reply(_ => true); Assert.Equal(4, r.cmd); Assert.Equal(-104, r.status); Assert.True(hub["B2"]!.Connected);
         }
-        for (int i = 0; i < 50 && hub["B2"]!.Connected; i++) Thread.Sleep(20); Assert.False(hub["B2"]!.Connected); using var again = new Pc(hub, "1-6"); Assert.Equal(0, again.Status);
+        for (int i = 0; i < 50 && hub["B2"]!.Connected; i++) Thread.Sleep(20); Assert.False(hub["B2"]!.Connected); using var again = new UsbIpClient(hub, "1-6"); Assert.Equal(0, again.Status);
     }
 
     [Fact]
     public void QuietHoldsAudioButStillAnswers()
     {
-        using var hub = Hub(); using var pc = new Pc(hub, "1-8"); Assert.Equal(0, pc.Status); pc.Control(0, 9, 1, 0, 0); pc.Control(1, 11, 1, 2, 0); Assert.True(hub["B1"]!.Usb.Configured); Assert.False(hub.Settled);
+        using var hub = Hub(); using var pc = new UsbIpClient(hub, "1-8"); Assert.Equal(0, pc.Status); pc.Control(0, 9, 1, 0, 0); pc.Control(1, 11, 1, 2, 0); Assert.True(hub["B1"]!.Usb.Configured); Assert.False(hub.Settled);
         hub.Quiet = true; Thread.Sleep(30); var held = pc.Submit(true, 2, 2880, 10); Thread.Sleep(80); Assert.Equal(18, pc.Control(0x80, 6, 0x100, 0, 64).data.Length); pc.Unlink(held); var r = pc.Reply(_ => true); Assert.Equal((4, -104), (r.cmd, r.status));
         hub.Quiet = false; pc.Submit(true, 2, 2880, 10); r = pc.Reply(_ => true); Assert.Equal((3, 0, 2880), (r.cmd, r.status, r.data.Length));
     }
     [Fact]
     public void OddRequestsGetAnErrorAndTheDeviceStaysIn()
     {
-        using var hub = Hub(); using var pc = new Pc(hub, "1-7"); pc.Control(0, 9, 1, 0, 0);
+        using var hub = Hub(); using var pc = new UsbIpClient(hub, "1-7"); pc.Control(0, 9, 1, 0, 0);
         pc.Submit(true, 5, 2880, 10); var r = pc.Reply(_ => true); Assert.Equal((3, -22, 0), (r.cmd, r.status, r.data.Length)); pc.Submit(true, 2, 100, 10); Assert.Equal(-22, pc.Reply(_ => true).status);
         // Packets shorter than usual: never more data than was asked for.
         pc.Submit(true, 2, 2880, 10, null, null, 144); r = pc.Reply(_ => true); Assert.Equal((0, 1440), (r.status, r.data.Length)); Assert.Equal(18, pc.Control(0x80, 6, 0x100, 0, 64).data.Length); Assert.True(hub["B3"]!.Connected);

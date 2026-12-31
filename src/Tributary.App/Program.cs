@@ -27,6 +27,8 @@ static class Program
     {
         string data = Arg(args, "--data") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Tributary"); Directory.CreateDirectory(data);
         using var one = new Instance(data, Arg(args, "--data") == null);
+        // For the uninstaller. After a crash the wireless controller is still hidden, and nobody else would show it again. Never while Tributary runs: its microphone may be on.
+        if (args.Contains("--show-controller")) { if (!one.First) return 1; try { new Tributary.Pad.HidHide(data).Show(); return 0; } catch (IOException) { return 1; } }
         if (!one.First)
         {
             if (args.Contains("--minimized")) return 0; if (args.Contains("--headless")) { Console.Error.WriteLine("Another Tributary uses this data folder."); return 1; } AllowSetForegroundWindow(-1);
@@ -38,7 +40,7 @@ static class Program
         if (token == "") File.WriteAllText(tokenFile, token = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)));
         using var ctl = new Controller(data); ctl.OpenTarget = Open; if (Arg(args, "--updates") is { } feed) { ctl.Updates.Feed = feed; ctl.Updates.Files = new Uri(feed).GetLeftPart(UriPartial.Authority) + "/"; } // For tools/installer-check.ps1.
         // A crash still unplugs the virtual devices first. Leaving that to the driver is how its rarer faults come up.
-        AppDomain.CurrentDomain.UnhandledException += (_, e) => { try { File.WriteAllText(Path.Combine(data, "crash.txt"), $"{DateTime.Now:u}\n{e.ExceptionObject}"); } catch { } ctl.Virtual.Leave(2000); };
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => { try { File.WriteAllText(Path.Combine(data, "crash.txt"), $"{DateTime.Now:u}\n{e.ExceptionObject}"); } catch { } ctl.Unplug(2000); };
         // Development runs pass --data and must not touch what starts with Windows.
         if (Arg(args, "--data") == null) { ctl.Autostart = Autostart; if (ctl.State.Settings.StartWithWindows) KeepAutostart(); }
         using var srv = new Server(ctl, Arg(args, "--ui") ?? Path.Combine(AppContext.BaseDirectory, "ui"), int.TryParse(Arg(args, "--port"), out int p) ? p : 47800, token); ctl.Start();
@@ -98,7 +100,7 @@ sealed class MainForm : Form
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == 0x11) { ShutdownBlockReasonCreate(Handle, "Unplugging the virtual devices"); _c.Virtual.Hold(); }
-        if (m.Msg == 0x16) { if (m.WParam != 0) { try { _c.Virtual.Leave(3000); _c.Engine.Recorder.Stop(); _c.Save(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } } else _c.Virtual.Resume(); ShutdownBlockReasonDestroy(Handle); }
+        if (m.Msg == 0x16) { if (m.WParam != 0) { try { _c.Unplug(3000); _c.Engine.Recorder.Stop(); _c.Save(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } } else _c.Virtual.Resume(); ShutdownBlockReasonDestroy(Handle); }
         base.WndProc(ref m);
     }
     public void Restore() { /* Without WebView2 there is nothing to show but the reason. */ if (_blank != "") { MessageBox.Show(_blank, "Tributary"); return; } Show(); if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal; Activate(); }

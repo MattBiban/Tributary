@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Security.Cryptography;
 using Microsoft.Win32;
 using Tributary.Audio;
 namespace Tributary.Virtual;
@@ -47,7 +46,8 @@ public sealed class VirtualDriver(VirtualHub hub, string dataDir) : IDisposable
     public bool Installed => Find() != null;
     void Say(string phase, string message) { Phase = phase; Message = message; Changed?.Invoke(); }
 
-    void Work(Action a) => new Thread(() =>
+    /* Busy from here on, and not only once the thread runs: a device that is about to be plugged in isn't a lost one. */
+    void Work(Action a) { _busy = true; new Thread(() =>
     {
         lock (_gate)
         {
@@ -57,7 +57,7 @@ public sealed class VirtualDriver(VirtualHub hub, string dataDir) : IDisposable
             catch (Exception e) { Say("error", e.Message); }
             finally { _busy = false; Changed?.Invoke(); }
         }
-    }) { IsBackground = true, Name = "Device driver" }.Start();
+    }) { IsBackground = true, Name = "Device driver" }.Start(); }
 
     /// <summary>Plugs the devices in at start-up, when the user has them switched on.</summary>
     public void Enable() { if (_on) return; _on = true; if (Installed) Work(() => Connect(false)); }
@@ -69,25 +69,19 @@ public sealed class VirtualDriver(VirtualHub hub, string dataDir) : IDisposable
 
     void Setup()
     {
-        Say("busy", "Downloading the driver…"); var dir = Path.Combine(dataDir, "driver"); Directory.CreateDirectory(dir); var file = Path.Combine(dir, $"USBip-{Version}-x64.exe");
-        if (!File.Exists(file) || !Matches(file)) { using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) }; using (var o = File.Create(file)) http.GetStreamAsync(Url).GetAwaiter().GetResult().CopyTo(o); }
-        // Holding the file open without write sharing means nothing can swap it between the check and the launch.
-        using var hold = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (Convert.ToHexString(SHA256.HashData(hold)) != Sha256) { hold.Dispose(); File.Delete(file); throw new InvalidOperationException("The downloaded driver doesn't match its known checksum, so it was not run. Try again later."); }
+        Say("busy", "Downloading the driver…"); var dir = Path.Combine(dataDir, "driver"); using var setup = PinnedSetup.Fetch(dir, Url, Sha256);
         Say("busy", "Installing. Accept the Windows prompt; USB devices may disconnect for a moment.");
-        int code = Elevated(file, $"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TYPE=compact /MERGETASKS=\"!desktopicon\" /LOG=\"{Path.Combine(dir, "install.log")}\"");
+        int code = PinnedSetup.Elevated(setup.Name, $"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TYPE=compact /MERGETASKS=\"!desktopicon\" /LOG=\"{Path.Combine(dir, "install.log")}\"");
         if (code != 0 || !Installed) throw new InvalidOperationException($"The driver setup ended with code {code}. Its log is in {dir}."); File.WriteAllText(Marker, Version);
         try { StopTask(); } catch (Exception e) when (e is Win32Exception or InvalidOperationException) { /* Optional. Without it, the virtual devices wait a little longer after Windows starts. */ }
     }
     void StopTask()
     {
         Say("busy", "One more Windows prompt. It switches off a driver task that can cut the virtual devices off while Windows starts.");
-        int code = Elevated(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), $"/Change /TN \"{Task}\" /Disable"); if (code != 0) throw new InvalidOperationException($"Windows could not switch that task off (code {code})."); File.WriteAllText(TaskMarker, Version);
+        int code = PinnedSetup.Elevated(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), $"/Change /TN \"{Task}\" /Disable"); if (code != 0) throw new InvalidOperationException($"Windows could not switch that task off (code {code})."); File.WriteAllText(TaskMarker, Version);
     }
     /// <summary>For a driver that was installed before Tributary knew about the task.</summary>
     public void Protect() { if (_busy) throw new InvalidOperationException("The virtual devices are still being set up."); Work(() => { StopTask(); Say(hub.Up ? "ready" : Phase, ""); }); }
-    static bool Matches(string f) { using var s = File.OpenRead(f); return Convert.ToHexString(SHA256.HashData(s)) == Sha256; }
-    static int Elevated(string exe, string args) { using var p = Process.Start(new ProcessStartInfo(exe, args) { Verb = "runas", UseShellExecute = true })!; p.WaitForExit(); return p.ExitCode; }
 
     /// <summary>Waits. Gives up when Tributary or Windows is closing.</summary>
     void Pause(int ms) { if (_end.Wait(ms)) throw new OperationCanceledException(); }
@@ -108,13 +102,13 @@ public sealed class VirtualDriver(VirtualHub hub, string dataDir) : IDisposable
         Say("busy", "Connecting the virtual devices…"); bool leftOver = !hub.AnyUp && File.Exists(LinkedMarker) && File.GetLastWriteTime(LinkedMarker) > DateTime.Now.AddMilliseconds(-Environment.TickCount64); hub.Start(); var before = WindowsAudio.Defaults(); string trouble = "";
         // After a crash the driver reconnects by itself, first after 30 seconds. Plugging in a second set on top is what must not happen.
         if (leftOver) for (int i = 0; i < 90 && !hub.Up; i++) Pause(500);
-        foreach (var p in hub.Ports)
+        foreach (var p in hub.All)
         {
             if (p.Connected || !p.Wanted) continue; Pause(0);
-            if (Vhci.Plugged()?.Any(x => x.BusId == p.Usb.BusId && x.Service == hub.TcpPort.ToString()) == true && !p.Connected) { _dropped = true; throw new InvalidOperationException("Windows still holds the virtual devices from before. Restart Windows to get them back."); }
+            if (Vhci.Plugged()?.Any(x => x.BusId == p.Device.BusId && x.Service == hub.TcpPort.ToString()) == true && !p.Connected) { _dropped = true; throw new InvalidOperationException("Windows still holds the virtual devices from before. Restart Windows to get them back."); }
             // Low-latency mode avoids the receive path behind usbip-win2 issue 209 (blue screen in 0.9.8.1).
-            File.WriteAllText(LinkedMarker, Version); var (code, text) = Run(d.exe, $"--tcp-port {hub.TcpPort} attach --remote 127.0.0.1 --bus-id {p.Usb.BusId} --once --receive-mode low-latency --terse"); if (code != 0) { trouble = text.Trim(); continue; }
-            for (int i = 0; i < 100 && !(p.Connected && p.Usb.Configured); i++) Pause(50); Pause(150);
+            File.WriteAllText(LinkedMarker, Version); var (code, text) = Run(d.exe, $"--tcp-port {hub.TcpPort} attach --remote 127.0.0.1 --bus-id {p.Device.BusId} --once --receive-mode low-latency --terse"); if (code != 0) { trouble = text.Trim(); continue; }
+            for (int i = 0; i < 100 && !(p.Connected && p.Device.Configured); i++) Pause(50); Pause(150);
         }
         if (!hub.Up) { _tries++; _calm = DateTime.UtcNow.AddSeconds(CalmSeconds); throw new InvalidOperationException("Some virtual devices did not connect. " + (first ? "Restart Windows, then open Tributary again. " : "") + trouble); }
         _tries = 0; Settle(before, first); Say("ready", "");
@@ -138,7 +132,8 @@ public sealed class VirtualDriver(VirtualHub hub, string dataDir) : IDisposable
     public void Check()
     {
         var now = DateTime.UtcNow; if (now - _tick > TimeSpan.FromSeconds(10)) _calm = now.AddSeconds(CalmSeconds); /* The PC was asleep. */ _tick = now;
-        if (!_on || _busy || _end.IsSet || Phase is not ("ready" or "error")) return; int off = hub.Ports.Count(p => p.Wanted && !p.Connected);
+        if (!_on || _busy || _end.IsSet || Phase is not ("ready" or "error")) return; if (Phase == "ready" && hub.Waiting) { Extend(); return; }
+        int off = hub.All.Count(p => p.Wanted && !p.Connected);
         if (off == 0) { _lost = default; if (Phase == "error") Say("ready", ""); return; }
         if (Phase == "error") { if (_tries is 0 or > 2 || now < _calm) return; } else if (_lost == default) { _lost = now; _dropped = true; return; }
         // All at once means Windows or its shutdown task cut them off. Plugging in again would put a second set on top of the first.
@@ -153,7 +148,7 @@ public sealed class VirtualDriver(VirtualHub hub, string dataDir) : IDisposable
         {
             if (_dropped) throw new InvalidOperationException("The virtual devices lost their connection since Windows started. Restart Windows first, then remove them.");
             _on = false; Say("busy", "Removing the virtual devices…"); Detach(); hub.Stop(); for (int i = 0; i < 40 && WindowsAudio.OwnEndpoints().Count > 0; i++) Thread.Sleep(250); Thread.Sleep(2000);
-            if (Owned && Find() is { } d) { int code = Elevated(d.uninstall, "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"); for (int i = 0; i < 40 && Installed; i++) Thread.Sleep(250); if (Installed) throw new InvalidOperationException($"The driver could not be removed (code {code})."); File.Delete(Marker); File.Delete(TaskMarker); try { Directory.Delete(Path.Combine(dataDir, "driver"), true); } catch (IOException) { } }
+            if (Owned && Find() is { } d) { int code = PinnedSetup.Elevated(d.uninstall, "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"); for (int i = 0; i < 40 && Installed; i++) Thread.Sleep(250); if (Installed) throw new InvalidOperationException($"The driver could not be removed (code {code})."); File.Delete(Marker); File.Delete(TaskMarker); try { Directory.Delete(Path.Combine(dataDir, "driver"), true); } catch (IOException) { } }
             Say("off", "Virtual devices removed. Restart Windows to finish.");
         });
     }
@@ -166,9 +161,9 @@ public sealed class VirtualDriver(VirtualHub hub, string dataDir) : IDisposable
         if (!hub.Running || !hub.AnyUp) { if (hub.Running) File.Delete(LinkedMarker); return; }
         hub.Quiet = true; var w = Stopwatch.StartNew(); Thread.Sleep(200); while (w.ElapsedMilliseconds < 2500 && !hub.Settled) Thread.Sleep(20);
         var held = Vhci.Plugged() ?? [];
-        foreach (var p in hub.Ports)
+        foreach (var p in hub.All)
         {
-            if (!p.Connected) continue; var x = held.FirstOrDefault(h => h.BusId == p.Usb.BusId && h.Service == hub.TcpPort.ToString()); if (!Vhci.Detach(x.Port)) continue;
+            if (!p.Connected) continue; var x = held.FirstOrDefault(h => h.BusId == p.Device.BusId && h.Service == hub.TcpPort.ToString()); if (!Vhci.Detach(x.Port)) continue;
             for (int i = 0; i < 100 && p.Connected; i++) Thread.Sleep(10);
         }
         if (!hub.AnyUp) File.Delete(LinkedMarker);

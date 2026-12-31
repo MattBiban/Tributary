@@ -18,20 +18,20 @@ function chooser(title, intro, groups) {
   fill(); dialog(h('header', {}, h('h2', {}, title), h('button.quiet', { onclick: closeDlg, 'aria-label': 'Close' }, icon('close'))), intro && h('p.dim', {}, intro), q, box); q.focus(); return fill;
 }
 /** A fitting icon for a new input. */
-const iconFor = (kind, id) => kind === 'device' ? 0 : kind === 'soundboard' ? 5 : kind === 'player' || /spotify|music|tidal|deezer|vlc/i.test(id) ? 3 : /discord|teams|zoom|skype|slack|whatsapp|telegram/i.test(id) ? 4 : /chrome|brave|firefox|edge|opera|vivaldi/i.test(id) ? 6 : kind === 'app' ? 2 : 1;
+const iconFor = (kind, id) => kind === 'device' || kind === 'dualSense' ? 0 : kind === 'soundboard' ? 5 : kind === 'player' || /spotify|music|tidal|deezer|vlc/i.test(id) ? 3 : /discord|teams|zoom|skype|slack|whatsapp|telegram/i.test(id) ? 4 : /chrome|brave|firefox|edge|opera|vivaldi/i.test(id) ? 6 : kind === 'app' ? 2 : 1;
 /** Others hear a microphone and you don't, everything else starts with you. */
 const asMic = add => { const p = `strips.${S.strips.length}.sends.`; return { c: 'batch', cmds: [add, { c: 'set', path: p + 0, value: false }, { c: 'set', path: p + 5, value: true }] }; };
 /** Chooses where an input gets its sound. With -1 it makes a new one, once something is chosen. */
 function sourceDialog(i) {
   const cur = S.strips[i]?.source || {}, use = (kind, id, label) => () => {
     if (i < 0) {
-      const mic = kind === 'device', add = { c: 'addStrip', kind, id, label, color: iconFor(kind, id), name: mic ? 'Mic' : kind === 'loopback' ? deviceName(label).model : label || 'Input' }; send(mic ? asMic(add) : add); return closeDlg();
+      const mic = kind === 'device' || kind === 'dualSense', add = { c: 'addStrip', kind, id, label, color: iconFor(kind, id), name: mic ? 'Mic' : kind === 'loopback' ? deviceName(label).model : label || 'Input' }; send(mic ? asMic(add) : add); return closeDlg();
     } send({ c: 'batch', cmds: [['kind', 'none'], ['id', id], ['label', label], ['kind', kind]].map(([k, v]) => ({ c: 'set', path: `strips.${i}.source.${k}`, value: v })) }); closeDlg(); };
   const it = (kind, id, title, sub, label = title) => ({ title, sub, on: cur.kind === kind && (cur.id === id || !id), pick: use(kind, id, label) }), dev = kind => d => { const n = deviceName(d.name); return it(kind, d.id, n.model, d.isDefault ? 'Windows default' : n.kind, d.name); }; let list = null;
   // Only one input can have everything else, so choosing it here takes it from the other one.
   const all = S.strips.findIndex((s, k) => k !== i && s.source.kind === 'rest'), rest = it('rest', '', 'Everything else', all < 0 ? 'Every app without its own input' : S.strips[all].name === 'Everything else' ? 'Moves here from its present input' : `Moves here from ${S.strips[all].name}`), take = rest.pick; rest.pick = () => { if (all >= 0) set(`strips.${all}.source.kind`, 'none'); take(); };
   const ins = devices.filter(d => d.isInput && !d.own && !foreign(d)).sort(byName), outs = devices.filter(d => !d.isInput && !d.own && !foreign(d)).sort(byName), fill = chooser(i < 0 ? 'Add a sound' : `Where ${S.strips[i].name} comes from`, '', () => [
-    ['Microphones', 'mic', [it('device', 'default', 'Windows default microphone', 'Follows Windows'), ...ins.map(dev('device'))]],
+    ['Microphones', 'mic', [it('device', 'default', 'Windows default microphone', 'Follows Windows'), ...(S.settings.dualSense || cur.kind === 'dualSense' || devices.some(d => d.pad) ? [it('dualSense', '', 'DualSense microphone', 'Cable or Bluetooth')] : []), ...ins.map(dev('device'))]],
     ['Apps', 'screen', [rest, ...(list || []).map(a => it('app', a.id, a.name, a.active ? 'Playing now' : 'Open'))], !list ? 'Looking for apps…' : own('in')?.isDefault ? list.length ? null : 'Apps show up here once they play a sound.' : 'Apps also keep playing on their own device. To hear them only through the mixer, let Windows play into it under Settings.'],
     ['Everything playing on a device', 'speaker', outs.map(dev('loopback'))],
     ['Built in', 'pads', [it('soundboard', '', 'Soundboard', 'The pads under Sounds'), it('player', '', 'Audio player', 'Files from this PC'), it('tone', '', 'Test tone', '1 kHz'), it('noise', '', 'Pink noise', 'For checking levels'), ...(i < 0 ? [] : [it('none', '', 'Nothing', 'Leave this input empty')])]],
@@ -103,6 +103,23 @@ function updateBox() {
     acts.replaceChildren(u.phase === 'found' ? h('button.primary', { onclick: updateDialog }, 'Update') : h('button', { disabled: ['checking', 'loading', 'installing'].includes(u.phase), onclick: () => send({ c: 'updateCheck' }) }, 'Look for an update'));
   });
   return [h('h2', {}, 'Updates'), line, acts, check('Look every day', 'settings.updates', 'After every start and then once a day, this asks GitHub, where Tributary comes from. Nothing about you or this PC is sent.')];
+}
+/** The switch for a DualSense over Bluetooth, for the settings of both views. */
+function padBox() {
+  const line = h('p'), acts = h('div.row'); let last;
+  const on = { get: () => S.settings.dualSense, set: v => { if (!v || status.dualSense.installed) return send({ c: 'dualSense', on: v }); fire('settings.dualSense'); padDialog(); }, deps: ['settings.dualSense'] };
+  pw('status', () => {
+    const d = status.dualSense, key = JSON.stringify(d) + S.settings.dualSense; if (!d || key === last) return; last = key; const off = !S.settings.dualSense && d.phase !== 'busy';
+    line.textContent = off ? '' : { busy: d.message, restart: 'Restart Windows to finish. Save your work first.', error: d.message }[d.phase] || (d.here ? d.message || 'Your controller is connected.' : 'Press the PS button to connect your controller.');
+    line.className = !off && d.phase === 'error' ? 'bad' : ''; line.hidden = !line.textContent; acts.replaceChildren(!off && !d.phase && d.taken ? h('button', { onclick: () => send({ c: 'dualSenseReconnect' }) }, 'Reconnect') : !off && d.phase === 'error' ? h('button', { onclick: d.installed ? () => send({ c: 'dualSense', on: true }) : padDialog }, 'Try again') : ''); acts.hidden = !acts.firstElementChild;
+  });
+  const row = check('Wireless DualSense', on, 'Its microphone then works over Bluetooth too, also while you play. Games see a wired controller in its place.'); row.lastElementChild.append(line, acts); return row;
+}
+function padDialog() {
+  dialog(h('header', {}, h('h2', {}, 'Set up the wireless DualSense'), h('button.quiet', { onclick: closeDlg, 'aria-label': 'Close' }, icon('close'))),
+    h('p', {}, 'This installs HidHide, a free driver that hides the controller from games while Tributary passes its buttons on. It is an 8 MB download. Windows asks for permission, and has to restart afterwards.'),
+    h('p', {}, 'Some anti-cheat software may refuse to start a game while this is on. If a game complains, switch it off here and close Tributary, or uninstall HidHide.'),
+    h('div.acts', {}, h('button', { onclick: closeDlg }, 'Not now'), h('button.primary', { onclick: () => { closeDlg(); send({ c: 'dualSense', on: true, install: true }); } }, 'Install')));
 }
 const CLEANERS = { best: ['Best', 'Knows a voice from everything else, such as keyboards, traffic and barking dogs. Holds this input back by about 70 ms.'], quick: ['Quick', 'Also knows a voice, but has less time to listen, so a bit more noise stays. About 30 ms.'], light: ['Light', 'Only takes out steady noise such as fans and hiss. For music and games, or an older PC. 11 ms.'] };
 const cleaner = p => `${CLEANERS[get(p + '.denoise.kind')]?.[0]}, ${pct(get(p + '.denoise.amount'))}`;

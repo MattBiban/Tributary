@@ -24,7 +24,7 @@ public static unsafe partial class WindowsAudio
     /// <summary>The mix behind a device of ours: "B1" to "B3" for a microphone and "in" for the speakers. "" when it isn't ours.</summary>
     public static string OwnKey(string deviceName, bool input) => OwnName().Match(deviceName) is not { Success: true } m || m.Groups[1].Value == "Cable" ? "" : !input ? "in" : m.Groups[2].Success ? m.Groups[2].Value : "B1";
 
-    public static List<(string Id, string Name, bool IsInput)> OwnEndpoints() => Native.Endpoints().FindAll(d => OwnKey(d.Name, d.IsInput) != "");
+    public static List<(string Id, string Name, bool IsInput, bool Pad)> OwnEndpoints() => Native.Endpoints().FindAll(d => OwnKey(d.Name, d.IsInput) != "");
     /// <summary>0 dB, not "100%": the top of a Windows recording volume is +30 dB of boost.</summary>
     public static void UnityVolume(string id) { try { using var en = new MMDeviceEnumerator(); using var d = en.GetDevice(id); d.AudioEndpointVolume.MasterVolumeLevel = 0; d.AudioEndpointVolume.Mute = false; } catch (COMException) { } }
     /// <summary>Turns off Windows' "audio enhancements" for one device. On microphones they add automatic gain and noise removal, which would rewrite a finished mix.</summary>

@@ -26,6 +26,8 @@ function theme() { const d = !!S.settings.dark; document.documentElement.classLi
 const watchers = new Map(), inApp = !!window.chrome?.webview;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const send = o => ws?.readyState === 1 && ws.send(JSON.stringify(o));
+/** An input that carries a voice. Empty ones count too while they still look like a microphone. */
+const isMic = s => s.source.kind === 'device' || s.source.kind === 'dualSense' || s.source.kind === 'none' && !s.color;
 const get = p => p.split('.').reduce((o, k) => o?.[k], S);
 function set(p, v) { put(p, v); send({ c: 'set', path: p, value: v }); }
 function fire(p) { watchers.get(p)?.forEach(f => f()); }

@@ -11,6 +11,9 @@ Tributary itself is under the MIT License, see `LICENSE`. It uses the work of ot
 | [DPDFNet](https://github.com/ceva-ip/DPDFNet) by Ceva, `dpdfnet2_48khz_hr` | Noise removal, Best and Quick | Apache License 2.0, in `src/Tributary.Core/Dsp/voice-LICENSE.txt` | In the app. Changed: `tools/voice-model/convert.py` rounds the large matrices to 16 bits and reorders them. The code that runs it is Tributary's own |
 | [Funnel Sans](https://github.com/Dicotype/Funnel) | Lettering in Stream view | SIL Open Font License 1.1, in `src/Tributary.App/ui/FunnelSans-OFL.txt` | In the app |
 | [usbip-win2](https://github.com/vadimgrn/usbip-win2) 0.9.8.1 | Driver behind Speakers (Tributary) and Microphone (Tributary) | BSD 2-Clause | Not included. Downloaded from its own release page if you choose to install the device |
+| [HidHide](https://github.com/nefarius/HidHide) 1.5.230 | Hides the real controller, for the wireless DualSense | MIT | Not included. Downloaded from its own release page if you choose to install it |
+| [vDS](https://github.com/hurryman2212/vds) | How a wired DualSense describes itself over USB | MIT, Copyright (c) 2026 Jihong Min. The text is the one below | In the app, in `UsbPad.cs` |
+| [DS5Dongle](https://github.com/awalol/DS5Dongle) | Knowledge of the controller's Bluetooth reports | MIT, Copyright (c) 2026 awalol. The text is the one below | No code of it is included |
 
 ## NAudio
 

@@ -7,4 +7,5 @@ Ideas, not commitments:
 - ASIO output, VST3 hosting (needs a native host process)
 - MIDI feedback to controller lights and motor faders
 - Undo, scene crossfades, phone remote
+- Wireless DualSense: speaker and headphone jack, HD haptics, the mute button, the DualSense Edge, more than one controller
 - Code signing, so Windows doesn't warn about the setup file and an update can prove who made it

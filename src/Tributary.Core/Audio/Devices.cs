@@ -2,11 +2,12 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using NAudio.CoreAudioApi;
 using Tributary.Dsp;
+using Tributary.Pad;
 using Tributary.Virtual;
 namespace Tributary.Audio;
 
-/// <param name="Own">"in" for Tributary's speakers, "B1" to "B3" for its microphones, otherwise "".</param>
-public sealed record DeviceInfo(string Id, string Name, bool IsInput, bool IsDefault, string Own = "");
+/// <param name="Own">"in" for Tributary's speakers, "B1" to "B3" for its microphones, otherwise "".</param><param name="Pad">The microphone of a DualSense on a cable.</param>
+public sealed record DeviceInfo(string Id, string Name, bool IsInput, bool IsDefault, string Own = "", bool Pad = false);
 
 /// <summary>Finds devices and apps, and keeps the open streams matching what the state asks for. Runs on the control thread.</summary>
 public sealed class DeviceManager(Engine engine)
@@ -15,7 +16,7 @@ public sealed class DeviceManager(Engine engine)
     public const string MicPrefix = "mic:";
     readonly Dictionary<StripRt, (string key, long retry)> _src = []; readonly (string key, long retry)[] _out = new (string, long)[MixerState.BusCount];
     /* When to ask again for a direct output that was refused for now. Each try is a short gap in the sound, so they get rarer and then stop. */ readonly (long at, int tries)[] _ask = new (long, int)[MixerState.BusCount];
-    public volatile List<DeviceInfo> Devices = []; public VirtualHub? Hub;
+    public volatile List<DeviceInfo> Devices = []; public VirtualHub? Hub; public PadLink? Pad;
     /// <summary>Called when Windows' volume changes or an app opens Tributary's speakers. May come from any thread.</summary>
     public Action? Woken;
     /// <summary>Tributary's speakers, or null while they aren't plugged in.</summary>
@@ -28,7 +29,7 @@ public sealed class DeviceManager(Engine engine)
         {
             using var en = new MMDeviceEnumerator(); string Default(DataFlow f, Role r = Role.Multimedia) { try { if (en.HasDefaultAudioEndpoint(f, r)) { using var d = en.GetDefaultAudioEndpoint(f, r); return d.ID; } } catch (COMException) { } return ""; }
             string play = Default(DataFlow.Render), record = Default(DataFlow.Capture), callOut = Default(DataFlow.Render, Role.Communications), callIn = Default(DataFlow.Capture, Role.Communications);
-            foreach (var (id, name, input) in Native.Endpoints()) list.Add(new(id, name, input, id == (input ? record : play), WindowsAudio.OwnKey(name, input)));
+            foreach (var (id, name, input, pad) in Native.Endpoints()) list.Add(new(id, name, input, id == (input ? record : play), WindowsAudio.OwnKey(name, input), pad));
             foreach (var d in list) if (d.Own == "") { if (d.Id == callIn) set.CallInput = d.Id; if (d.Id == callOut) set.CallOutput = d.Id; }
             Calls = (list.Exists(d => d.Own == "in" && d.Id == callOut), list.Exists(d => d.Own == "B1" && d.Id == callIn));
         }
@@ -66,6 +67,8 @@ public sealed class DeviceManager(Engine engine)
     }
     /// <summary>Whether Windows is set to use Tributary for calls.</summary>
     public (bool plays, bool records) Calls { get; private set; }
+    /// <summary>What an input opens. For the microphone of a DualSense that is the Windows device while the cable is in, and Bluetooth otherwise.</summary>
+    public static (SourceKind kind, string id) Way(SourceState s, List<DeviceInfo> all) => s.Kind != SourceKind.DualSense ? (s.Kind, s.Id) : all.Find(d => d is { IsInput: true, Pad: true }) is { } wired ? (SourceKind.Device, wired.Id) : (SourceKind.DualSense, "");
     /// <summary>For listening in on a device, "default" is whatever Windows plays to, Tributary's speakers included.</summary>
     string Heard(string id) => id == "default" ? Devices.Find(d => !d.IsInput && d.IsDefault)?.Id ?? "" : id;
     /// <summary>Without a single app that has its own input, "everything else" is simply all Tributary's speakers play, Windows' own sounds included.</summary>
@@ -106,11 +109,11 @@ public sealed class DeviceManager(Engine engine)
         string[] to = [.. engine.Buses.Select(b => Resolve(b.State.Device, false))];
         for (int i = 0; i < strips.Length; i++)
         {
-            var s = strips[i]; var src = s.State.Source; int pid = 0; string id = src.Id; bool heard = s.State.Sends.AsSpan(0, 5).Contains(true);
-            string key = src.Kind switch
+            var s = strips[i]; var src = s.State.Source; var (kind, id) = Way(src, Devices); int pid = 0; bool heard = s.State.Sends.AsSpan(0, 5).Contains(true);
+            string key = kind switch
             {
                 SourceKind.Device => "d" + (id = Resolve(id, true)), SourceKind.Loopback => "l" + (id = Heard(id)), SourceKind.Rest => whole != "" ? "l" + (id = whole) : "rest",
-                SourceKind.App => id == "" ? "" : "a" + (pid = roots[id]), SourceKind.None or SourceKind.Cable => "", _ => src.Kind.ToString()
+                SourceKind.App => id == "" ? "" : "a" + (pid = roots[id]), SourceKind.None or SourceKind.Cable => "", SourceKind.DualSense => Pad?.NoMic == "" ? "pad" : "pad?", _ => src.Kind.ToString()
             };
             string on = src.Kind == SourceKind.Rest && own == null ? Heard("default") : "";
             if (src.Kind == SourceKind.App && id != "")
@@ -127,11 +130,11 @@ public sealed class DeviceManager(Engine engine)
                 SourceKind.Rest => own == null ? "" : !own.IsDefault ? "Windows doesn’t play here yet" : heard ? "" : "You don’t hear these apps",
                 _ => ""
             };
-            if (src.Kind is SourceKind.Device or SourceKind.Loopback && id == "") key = ""; else if (quick && src.Kind is SourceKind.Device or SourceKind.Loopback or SourceKind.App && key != "") key += "!"; bool raw = src.Kind == SourceKind.Device && key != "" && s.State.WantsRaw; if (raw) key += "~";
+            if (kind is SourceKind.Device or SourceKind.Loopback && id == "") key = ""; else if (quick && kind is SourceKind.Device or SourceKind.Loopback or SourceKind.App && key != "") key += "!"; bool raw = kind == SourceKind.Device && key != "" && s.State.WantsRaw; if (raw) key += "~";
             _src.TryGetValue(s, out var cur); bool fault = s.Source?.Faulted == true, same = cur.key == key; if (fault) s.SourceError = s.Source!.Error;
             bool keep = same && (fault ? now < cur.retry : !restart && (s.Source != null || key == "" || now < cur.retry));
             if (keep && !fault && pid == 0 && src.Kind == SourceKind.App && id != "") s.SourceError = "Waiting for the app to start";
-            ins[i] = (!keep, key, id, pid, src.Kind, From(src)); if (keep) continue;
+            ins[i] = (!keep, key, id, pid, kind, From(src)); if (keep) continue;
             var old = s.Source; s.Source = null; s.Open = ""; old?.Dispose(); _src[s] = (key, now + 3000); s.SourceError = "";
         }
         foreach (var k in _src.Keys.Where(k => !engine.Strips.Contains(k)).ToList()) _src.Remove(k);
@@ -156,9 +159,11 @@ public sealed class DeviceManager(Engine engine)
             if (kind == SourceKind.Soundboard && Taken<Soundboard>(s)) { s.SourceError = "Another input already plays the soundboard"; continue; }
             if (kind == SourceKind.Player && Taken<Player>(s)) { s.SourceError = "Another input already plays files"; continue; }
             if (kind == SourceKind.Rest && Array.FindIndex(ins, x => x.kind == SourceKind.Rest) != i) { s.SourceError = "Another input already has everything else"; continue; }
+            if (kind == SourceKind.DualSense && (Pad?.NoMic ?? "Controller not connected") is { Length: > 0 } why) { s.SourceError = why; continue; }
+            if (kind == SourceKind.DualSense && Taken<PadMic>(s)) { s.SourceError = "Another input already uses this microphone"; continue; }
             IAudioSource made = kind switch
             {
-                SourceKind.Soundboard => engine.Soundboard, SourceKind.Player => engine.Player, SourceKind.Tone => new ToneSource(false), SourceKind.Noise => new ToneSource(true),
+                SourceKind.Soundboard => engine.Soundboard, SourceKind.Player => engine.Player, SourceKind.Tone => new ToneSource(false), SourceKind.Noise => new ToneSource(true), SourceKind.DualSense => new PadMic(Pad!, quick),
                 SourceKind.Rest => whole != "" ? new CaptureStream(SourceKind.Loopback, id, 0, quick) : new RestStream(), _ => new CaptureStream(kind, id, pid, quick, key.EndsWith('~'))
             };
             // Captured per app means captured before Windows' volume. A whole device already has it in.
