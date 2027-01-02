@@ -67,8 +67,8 @@ public sealed class DeviceManager(Engine engine)
     }
     /// <summary>Whether Windows is set to use Tributary for calls.</summary>
     public (bool plays, bool records) Calls { get; private set; }
-    /// <summary>What an input opens. For the microphone of a DualSense that is the Windows device while the cable is in, and Bluetooth otherwise.</summary>
-    public static (SourceKind kind, string id) Way(SourceState s, List<DeviceInfo> all) => s.Kind != SourceKind.DualSense ? (s.Kind, s.Id) : all.Find(d => d is { IsInput: true, Pad: true }) is { } wired ? (SourceKind.Device, wired.Id) : (SourceKind.DualSense, "");
+    /// <summary>What an input opens. For the microphone of a DualSense that is Bluetooth while it is connected that way, also with the cable in: the cable's microphone is silent then. Without Bluetooth it is the Windows device.</summary>
+    public static (SourceKind kind, string id) Way(SourceState s, List<DeviceInfo> all, bool wireless) => s.Kind != SourceKind.DualSense ? (s.Kind, s.Id) : !wireless && all.Find(d => d is { IsInput: true, Pad: true }) is { } wired ? (SourceKind.Device, wired.Id) : (SourceKind.DualSense, "");
     /// <summary>For listening in on a device, "default" is whatever Windows plays to, Tributary's speakers included.</summary>
     string Heard(string id) => id == "default" ? Devices.Find(d => !d.IsInput && d.IsDefault)?.Id ?? "" : id;
     /// <summary>Without a single app that has its own input, "everything else" is simply all Tributary's speakers play, Windows' own sounds included.</summary>
@@ -109,7 +109,7 @@ public sealed class DeviceManager(Engine engine)
         string[] to = [.. engine.Buses.Select(b => Resolve(b.State.Device, false))];
         for (int i = 0; i < strips.Length; i++)
         {
-            var s = strips[i]; var src = s.State.Source; var (kind, id) = Way(src, Devices); int pid = 0; bool heard = s.State.Sends.AsSpan(0, 5).Contains(true);
+            var s = strips[i]; var src = s.State.Source; var (kind, id) = Way(src, Devices, Pad?.Here == true); int pid = 0; bool heard = s.State.Sends.AsSpan(0, 5).Contains(true);
             string key = kind switch
             {
                 SourceKind.Device => "d" + (id = Resolve(id, true)), SourceKind.Loopback => "l" + (id = Heard(id)), SourceKind.Rest => whole != "" ? "l" + (id = whole) : "rest",

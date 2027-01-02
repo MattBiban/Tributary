@@ -197,6 +197,7 @@ Set shortcuts that work in other apps under **Shortcuts and MIDI**.
 | **Others can't hear you** | Check that the microphone goes to **B1**, and that the other app uses *Microphone (Tributary)*. |
 | **"Everything playing on a device" is quiet** | It may follow that device's Windows volume. Set the device to 100%. |
 | **The DualSense microphone says "See Settings"** | Another program, often Windows itself, had the controller open before Tributary hid it. Press **Reconnect** under **Wireless DualSense** in Settings, then the PS button. |
+| **The DualSense microphone is silent with the cable in** | The controller sends no sound over the cable while it is also connected over Bluetooth. Switch on [Wireless DualSense](#wireless-dualsense) to use it over Bluetooth, or disconnect the controller under Bluetooth in Windows. |
 | **After a crash, games don't see the DualSense** | Open Tributary again. Until then the controller only works with the cable, because its Bluetooth connection stays hidden. |
 | **A game sees two controllers, or doesn't start** | See [Wireless DualSense](#wireless-dualsense). |
 | **You closed the window and it is still running** | It stays in the system tray. Right-click the icon and choose **Quit**. |
@@ -220,7 +221,7 @@ Windows can't use the microphone of a PlayStation 5 controller over Bluetooth. T
 
 1. Install Tributary's device first, under **Settings > Tributary in Windows**.
 2. Switch on **Wireless DualSense** there, press **Install**, and restart Windows.
-3. Connect the controller over Bluetooth, add a sound, and choose **DualSense microphone**. With the cable in, the same input uses the cable.
+3. Connect the controller over Bluetooth, add a sound, and choose **DualSense microphone**. You can plug in the cable to charge: the microphone stays on Bluetooth while that is connected. Without Bluetooth, the same input uses the cable.
 
 Over Bluetooth, games would read the microphone's data as button presses. So Tributary hides the real controller from them and shows them a wired DualSense in its place. Buttons, sticks, touchpad, motion, rumble, triggers and lights pass through. You can switch the controller off and on, and both come back by themselves. When you close Tributary, everything is as before.
 
@@ -228,7 +229,7 @@ Over Bluetooth, games would read the microphone's data as button presses. So Tri
 - **Anti-cheat.** Some games may refuse to start with a hidden or a virtual controller, and nobody can promise how an anti-cheat treats them. Try a game without anti-cheat first. If a game complains, switch **Wireless DualSense** off and close Tributary, or uninstall HidHide.
 - **With the cable in,** a game may see two controllers, because only the Bluetooth connection is hidden.
 - **Not possible yet:** the controller's speaker and headphone jack, HD haptics, the DualSense Edge, and more than one controller.
-- **New.** It has been tried with one controller on one PC. There, buttons arrived less than 5 ms later and the microphone was about 60 ms behind. Plugging the cable in or out while Tributary runs, and waking the PC from sleep, haven't been tried yet. Please [report](../../issues) what doesn't work.
+- **New.** It has been tried with one controller on one PC. There, buttons arrived less than 5 ms later and the microphone was about 60 ms behind. Waking the PC from sleep hasn't been tried yet. Please [report](../../issues) what doesn't work.
 
 ## Uninstall
 
@@ -275,7 +276,7 @@ Bug reports and pull requests are welcome. Please say which Windows version and 
 
 ## Code signing policy
 
-Releases up to 1.3.0 aren't signed. For later ones, Tributary is applying for free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+Releases up to 1.3.1 aren't signed. For later ones, Tributary is applying for free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
 - **Committer, reviewer and approver:** [MattBiban](https://github.com/MattBiban)
 - **Where later releases are built:** on GitHub, from the code in this repository. Every build is listed under [Actions](../../actions).

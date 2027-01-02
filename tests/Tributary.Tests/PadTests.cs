@@ -276,10 +276,13 @@ public class PadTests
         for (int i = 0; i < 400; i++) { if (i % 20 == 0 && i < 200) mic.Fifo.Write(x, x); mic.Read(l, r); } Assert.Equal(before, GC.GetAllocatedBytesForCurrentThread());
     }
     [Fact]
-    public void TheMicrophoneComesOverTheCableWhenOneIsIn()
+    public void TheMicrophoneComesOverTheCableOnlyWhileBluetoothIsDown()
     {
         var src = new SourceState { Kind = SourceKind.DualSense }; DeviceInfo mic = new("m", "Microphone (Webcam)", true, true), wired = new("w", "Headset Microphone (DualSense Wireless Controller)", true, false, "", true), speakers = new("s", "Speakers (DualSense Wireless Controller)", false, false, "", true);
-        Assert.Equal((SourceKind.DualSense, ""), DeviceManager.Way(src, [mic, speakers])); Assert.Equal((SourceKind.Device, "w"), DeviceManager.Way(src, [mic, speakers, wired])); src = new() { Kind = SourceKind.Device, Id = "m" }; Assert.Equal((SourceKind.Device, "m"), DeviceManager.Way(src, [mic, wired]));
+        Assert.Equal((SourceKind.DualSense, ""), DeviceManager.Way(src, [mic, speakers], false)); Assert.Equal((SourceKind.Device, "w"), DeviceManager.Way(src, [mic, speakers, wired], false));
+        // Seen on 2027-01-02: with both connected, the controller sends nothing at all over the cable.
+        Assert.Equal((SourceKind.DualSense, ""), DeviceManager.Way(src, [mic, speakers, wired], true)); Assert.Equal((SourceKind.DualSense, ""), DeviceManager.Way(src, [mic, speakers], true));
+        src = new() { Kind = SourceKind.Device, Id = "m" }; foreach (bool up in new[] { false, true }) Assert.Equal((SourceKind.Device, "m"), DeviceManager.Way(src, [mic, wired], up));
         Assert.True(Native.IsPad(@"{1}.USB\VID_054C&PID_0CE6&MI_00\6&C2155A6&0&0000")); Assert.False(Native.IsPad(@"{1}.USB\VID_054C&PID_09CC&MI_00\6&1&0&0000")); Assert.False(Native.IsPad(""));
     }
 

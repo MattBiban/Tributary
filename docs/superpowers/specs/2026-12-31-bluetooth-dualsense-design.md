@@ -1,6 +1,6 @@
 # Wireless DualSense: design
 
-Status: built on 2026-12-31, released in 1.3.0. Not tried by hand yet: cable in and out, sleep, and a long session.
+Status: built on 2026-12-31, released in 1.3.0. Not tried by hand yet: sleep and a long session. Changed on 2027-01-02, after trying the cable: with both connected, the microphone stays on Bluetooth, because the controller then sends no sound over the cable.
 
 **Goal:** The microphone of a DualSense works over Bluetooth as an input in Tributary, also while a game is played with that controller.
 
@@ -66,7 +66,7 @@ games --> rumble, triggers, lights --> Tributary --> DualSense
 
 - **Off by default.** One switch in Settings, **Wireless DualSense**, installs HidHide: pinned release 1.5.230, checked by SHA-256 (GitHub lists none for it, so it is taken once from a copy whose signature was checked), one Windows prompt, then a restart.
 - **Plugging in.** The virtual controller is plugged in when the real one first connects, and stays until Tributary closes. While the real one is away it rests: sticks centred, nothing pressed. This keeps the driver rule "attach once, detach once".
-- **One microphone, two ways.** The new input is **DualSense microphone**. With the cable in, it uses the Windows device, otherwise Bluetooth.
+- **One microphone, two ways.** The new input is **DualSense microphone**. While Bluetooth is connected it uses that, otherwise the Windows device of the cable.
 - **Battery.** The controller only sends its microphone while an input uses it.
 - **Games can't switch the microphone off.** Rumble, triggers and lights pass through. The microphone, volume and mute fields are taken out.
 - **Closing.** Tributary turns the microphone off, shows the real controller again, then unplugs the virtual one.
